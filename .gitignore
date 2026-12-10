@@ -158,3 +158,9 @@ vite.config.ts.timestamp-*
 
 # Env
 .env
+
+# AI Tools
+ai-tools.log
+
+#MCP
+mcp.json
