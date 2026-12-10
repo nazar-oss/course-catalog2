@@ -97,6 +97,24 @@ app.put('/api/courses/:id', async (request, response, next) => {
   }
 });
 
+app.delete('/api/courses/:id', async (request, response, next) => {
+  try {
+    const courses = await readCourses();
+    const courseIndex = courses.findIndex((course) => String(course.id) === request.params.id);
+
+    if (courseIndex === -1) {
+      response.status(404).json({ message: 'Курс не знайдено.' });
+      return;
+    }
+
+    const remainingCourses = courses.filter((_course, index) => index !== courseIndex);
+    await writeCourses(remainingCourses);
+    response.status(204).end();
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.use((error, _request, response, _next) => {
   if (error instanceof SyntaxError && error.status === 400 && 'body' in error) {
     response.status(400).json({ message: 'Надішліть коректні дані у форматі JSON.' });

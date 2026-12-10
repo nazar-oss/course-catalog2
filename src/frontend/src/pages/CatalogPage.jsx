@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import HealthStatus from '../components/HealthStatus.jsx';
-import { createCourse, getCourses, updateCourse } from '../services/courseService.js';
+import { createCourse, deleteCourse, getCourses, updateCourse } from '../services/courseService.js';
 import { getApiHealth } from '../services/healthService.js';
 
 const courseNameCollator = new Intl.Collator('uk-UA', { sensitivity: 'base' });
@@ -13,6 +13,8 @@ export default function CatalogPage() {
   const [formError, setFormError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [editingCourse, setEditingCourse] = useState(null);
+  const [deletingCourseId, setDeletingCourseId] = useState(null);
+  const [deleteError, setDeleteError] = useState('');
   const sortedCourses = [...courses].sort((firstCourse, secondCourse) => (
     courseNameCollator.compare(firstCourse.name, secondCourse.name)
   ));
@@ -56,6 +58,27 @@ export default function CatalogPage() {
     setEditingCourse(null);
     setForm({ name: '', description: '', schedule: '' });
     setFormError('');
+  }
+
+  async function handleDelete(course) {
+    if (!window.confirm(`Видалити курс «${course.name}»?`)) {
+      return;
+    }
+
+    setDeleteError('');
+    setDeletingCourseId(course.id);
+
+    try {
+      await deleteCourse(course.id);
+      setCourses((currentCourses) => currentCourses.filter((currentCourse) => currentCourse.id !== course.id));
+      if (editingCourse?.id === course.id) {
+        handleCancelEdit();
+      }
+    } catch (error) {
+      setDeleteError(`Не вдалося видалити курс «${course.name}»: ${error.message}`);
+    } finally {
+      setDeletingCourseId(null);
+    }
   }
 
   async function handleSubmit(event) {
@@ -131,11 +154,11 @@ export default function CatalogPage() {
             </label>
             {formError && <p className="form-error" role="alert">{formError}</p>}
             <div className="course-form__actions">
-              <button type="submit" disabled={isSubmitting || coursesState === 'loading'}>
+              <button type="submit" disabled={isSubmitting || deletingCourseId !== null || coursesState === 'loading'}>
                 {isSubmitting ? 'Зберігаємо…' : editingCourse ? 'Зберегти зміни' : 'Додати гурток'}
               </button>
               {editingCourse && (
-                <button type="button" className="button-secondary" disabled={isSubmitting} onClick={handleCancelEdit}>
+                <button type="button" className="button-secondary" disabled={isSubmitting || deletingCourseId !== null} onClick={handleCancelEdit}>
                   Скасувати
                 </button>
               )}
@@ -145,6 +168,7 @@ export default function CatalogPage() {
 
         <section className="course-list" aria-labelledby="course-list-title">
           <h2 id="course-list-title">Усі гуртки</h2>
+          {deleteError && <p className="form-error" role="alert">{deleteError}</p>}
           {coursesState === 'loading' && <p>Завантажуємо каталог…</p>}
           {coursesState === 'error' && (
             <p className="form-error" role="alert">Не вдалося завантажити каталог. Спробуйте оновити сторінку.</p>
@@ -164,10 +188,19 @@ export default function CatalogPage() {
                     type="button"
                     className="course-card__edit"
                     aria-label={`Редагувати: ${course.name}`}
-                    disabled={isSubmitting}
+                    disabled={isSubmitting || deletingCourseId !== null}
                     onClick={() => handleEdit(course)}
                   >
                     Редагувати
+                  </button>
+                  <button
+                    type="button"
+                    className="course-card__delete"
+                    aria-label={`Видалити: ${course.name}`}
+                    disabled={isSubmitting || deletingCourseId !== null}
+                    onClick={() => handleDelete(course)}
+                  >
+                    {deletingCourseId === course.id ? 'Видаляємо…' : 'Видалити'}
                   </button>
                 </li>
               ))}

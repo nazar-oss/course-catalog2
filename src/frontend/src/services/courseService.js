@@ -1,5 +1,5 @@
 async function getResponseData(response) {
-  const data = await response.json();
+  const data = response.status === 204 ? null : await response.json();
 
   if (!response.ok) {
     throw new Error(data.message || 'Не вдалося виконати запит.');
@@ -30,5 +30,10 @@ export async function updateCourse(id, course) {
     body: JSON.stringify(course),
   });
 
+  return getResponseData(response);
+}
+
+export async function deleteCourse(id) {
+  const response = await fetch(`/api/courses/${id}`, { method: 'DELETE' });
   return getResponseData(response);
 }

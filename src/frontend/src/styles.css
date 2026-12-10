@@ -274,6 +274,29 @@ h1 {
   background: #edf4e9;
 }
 
+.course-card__edit:disabled,
+.course-card__delete:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.course-card__delete {
+  align-self: center;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid #e6cccc;
+  border-radius: 0.55rem;
+  background: #fff;
+  color: #a64343;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.course-card__delete:hover {
+  background: #fff0f0;
+}
+
 .connection {
   display: flex;
   align-items: center;
