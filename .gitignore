@@ -161,3 +161,7 @@ vite.config.ts.timestamp-*
 
 # AI Tools
 ai-tools.log
+
+node_modules/
+dist/
+build/
