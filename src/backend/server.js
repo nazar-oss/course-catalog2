@@ -20,21 +20,33 @@ app.get('/api/courses', async (_request, response, next) => {
   }
 });
 
-app.post('/api/courses', async (request, response, next) => {
-  const { name, description = '', schedule = '' } = request.body ?? {};
-
+function validateCourseInput(body, response) {
+  const { name, description = '', schedule = '' } = body ?? {};
   if (typeof name !== 'string' || name.trim().length === 0) {
     response.status(400).json({ message: 'Вкажіть назву курсу.' });
-    return;
+    return null;
   }
 
   if (typeof description !== 'string' || description.length > 500) {
     response.status(400).json({ message: 'Опис має містити не більше 500 символів.' });
-    return;
+    return null;
   }
 
   if (typeof schedule !== 'string') {
     response.status(400).json({ message: 'Вкажіть коректний розклад.' });
+    return null;
+  }
+
+  return {
+    name: name.trim(),
+    description,
+    schedule: schedule.trim(),
+  };
+}
+
+app.post('/api/courses', async (request, response, next) => {
+  const courseInput = validateCourseInput(request.body, response);
+  if (!courseInput) {
     return;
   }
 
@@ -43,15 +55,43 @@ app.post('/api/courses', async (request, response, next) => {
     const now = new Date().toISOString();
     const course = {
       id: courses.reduce((largestId, existingCourse) => Math.max(largestId, Number(existingCourse.id) || 0), 0) + 1,
-      name: name.trim(),
-      description,
-      schedule: schedule.trim(),
+      ...courseInput,
       created_at: now,
       updated_at: now,
     };
 
     await writeCourses([...courses, course]);
     response.status(201).json(course);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put('/api/courses/:id', async (request, response, next) => {
+  const courseInput = validateCourseInput(request.body, response);
+  if (!courseInput) {
+    return;
+  }
+
+  try {
+    const courses = await readCourses();
+    const courseIndex = courses.findIndex((course) => String(course.id) === request.params.id);
+
+    if (courseIndex === -1) {
+      response.status(404).json({ message: 'Курс не знайдено.' });
+      return;
+    }
+
+    const updatedCourse = {
+      ...courses[courseIndex],
+      ...courseInput,
+      updated_at: new Date().toISOString(),
+    };
+    const updatedCourses = [...courses];
+    updatedCourses[courseIndex] = updatedCourse;
+
+    await writeCourses(updatedCourses);
+    response.json(updatedCourse);
   } catch (error) {
     next(error);
   }

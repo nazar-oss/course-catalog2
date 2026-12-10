@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import HealthStatus from '../components/HealthStatus.jsx';
-import { createCourse, getCourses } from '../services/courseService.js';
+import { createCourse, getCourses, updateCourse } from '../services/courseService.js';
 import { getApiHealth } from '../services/healthService.js';
 
 const courseNameCollator = new Intl.Collator('uk-UA', { sensitivity: 'base' });
@@ -12,6 +12,7 @@ export default function CatalogPage() {
   const [form, setForm] = useState({ name: '', description: '', schedule: '' });
   const [formError, setFormError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [editingCourse, setEditingCourse] = useState(null);
   const sortedCourses = [...courses].sort((firstCourse, secondCourse) => (
     courseNameCollator.compare(firstCourse.name, secondCourse.name)
   ));
@@ -41,15 +42,38 @@ export default function CatalogPage() {
     return () => controller.abort();
   }, []);
 
+  function handleEdit(course) {
+    setEditingCourse(course);
+    setForm({
+      name: course.name,
+      description: course.description || '',
+      schedule: course.schedule || '',
+    });
+    setFormError('');
+  }
+
+  function handleCancelEdit() {
+    setEditingCourse(null);
+    setForm({ name: '', description: '', schedule: '' });
+    setFormError('');
+  }
+
   async function handleSubmit(event) {
     event.preventDefault();
     setFormError('');
     setIsSubmitting(true);
 
     try {
-      const course = await createCourse(form);
-      setCourses((currentCourses) => [...currentCourses, course]);
+      const savedCourse = editingCourse
+        ? await updateCourse(editingCourse.id, form)
+        : await createCourse(form);
+      setCourses((currentCourses) => (
+        editingCourse
+          ? currentCourses.map((course) => (course.id === savedCourse.id ? savedCourse : course))
+          : [...currentCourses, savedCourse]
+      ));
       setCoursesState('loaded');
+      setEditingCourse(null);
       setForm({ name: '', description: '', schedule: '' });
     } catch (error) {
       setFormError(error.message);
@@ -76,7 +100,7 @@ export default function CatalogPage() {
         </p>
 
         <section className="course-form" aria-labelledby="course-form-title">
-          <h2 id="course-form-title">Додати гурток</h2>
+          <h2 id="course-form-title">{editingCourse ? 'Редагувати гурток' : 'Додати гурток'}</h2>
           <form onSubmit={handleSubmit}>
             <label>
               Назва
@@ -106,9 +130,16 @@ export default function CatalogPage() {
               />
             </label>
             {formError && <p className="form-error" role="alert">{formError}</p>}
-            <button type="submit" disabled={isSubmitting || coursesState === 'loading'}>
-              {isSubmitting ? 'Зберігаємо…' : 'Додати гурток'}
-            </button>
+            <div className="course-form__actions">
+              <button type="submit" disabled={isSubmitting || coursesState === 'loading'}>
+                {isSubmitting ? 'Зберігаємо…' : editingCourse ? 'Зберегти зміни' : 'Додати гурток'}
+              </button>
+              {editingCourse && (
+                <button type="button" className="button-secondary" disabled={isSubmitting} onClick={handleCancelEdit}>
+                  Скасувати
+                </button>
+              )}
+            </div>
           </form>
         </section>
 
@@ -129,6 +160,15 @@ export default function CatalogPage() {
                     {course.description && <p>{course.description}</p>}
                     {course.schedule && <p className="course-schedule">{course.schedule}</p>}
                   </div>
+                  <button
+                    type="button"
+                    className="course-card__edit"
+                    aria-label={`Редагувати: ${course.name}`}
+                    disabled={isSubmitting}
+                    onClick={() => handleEdit(course)}
+                  >
+                    Редагувати
+                  </button>
                 </li>
               ))}
             </ul>

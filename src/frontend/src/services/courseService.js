@@ -22,3 +22,13 @@ export async function createCourse(course) {
 
   return getResponseData(response);
 }
+
+export async function updateCourse(id, course) {
+  const response = await fetch(`/api/courses/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(course),
+  });
+
+  return getResponseData(response);
+}

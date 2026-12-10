@@ -130,6 +130,12 @@ h1 {
   background: rgba(255, 255, 255, 0.72);
 }
 
+.course-form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+}
+
 .course-form label {
   display: grid;
   gap: 0.45rem;
@@ -182,6 +188,12 @@ h1 {
 .course-form button:disabled {
   cursor: wait;
   opacity: 0.65;
+}
+
+.course-form .button-secondary {
+  border: 1px solid #d5ded3;
+  background: transparent;
+  color: #35473a;
 }
 
 .form-error {
@@ -242,6 +254,24 @@ h1 {
   margin-top: 0.65rem;
   color: #43835c;
   font-weight: 600;
+}
+
+.course-card__edit {
+  align-self: center;
+  margin-left: auto;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid #d5ded3;
+  border-radius: 0.55rem;
+  background: #fff;
+  color: #245c3e;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.course-card__edit:hover {
+  background: #edf4e9;
 }
 
 .connection {
