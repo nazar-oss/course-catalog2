@@ -3,6 +3,8 @@ import HealthStatus from '../components/HealthStatus.jsx';
 import { createCourse, getCourses } from '../services/courseService.js';
 import { getApiHealth } from '../services/healthService.js';
 
+const courseNameCollator = new Intl.Collator('uk-UA', { sensitivity: 'base' });
+
 export default function CatalogPage() {
   const [health, setHealth] = useState({ state: 'loading', message: 'Перевіряємо зв’язок із сервером…' });
   const [courses, setCourses] = useState([]);
@@ -10,6 +12,9 @@ export default function CatalogPage() {
   const [form, setForm] = useState({ name: '', description: '', schedule: '' });
   const [formError, setFormError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const sortedCourses = [...courses].sort((firstCourse, secondCourse) => (
+    courseNameCollator.compare(firstCourse.name, secondCourse.name)
+  ));
 
   useEffect(() => {
     const controller = new AbortController();
@@ -116,7 +121,7 @@ export default function CatalogPage() {
           {coursesState === 'loaded' && courses.length === 0 && <p>Поки що гуртків немає.</p>}
           {courses.length > 0 && (
             <ul className="course-list__items">
-              {courses.map((course) => (
+              {sortedCourses.map((course) => (
                 <li className="catalog-card" key={course.id}>
                   <div className="catalog-card__icon" aria-hidden="true">✦</div>
                   <div>
