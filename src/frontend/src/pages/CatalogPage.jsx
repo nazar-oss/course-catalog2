@@ -1,12 +1,29 @@
 import { useEffect, useState } from 'react';
 import HealthStatus from '../components/HealthStatus.jsx';
+import { createCourse, getCourses } from '../services/courseService.js';
 import { getApiHealth } from '../services/healthService.js';
 
 export default function CatalogPage() {
   const [health, setHealth] = useState({ state: 'loading', message: 'Перевіряємо зв’язок із сервером…' });
+  const [courses, setCourses] = useState([]);
+  const [coursesState, setCoursesState] = useState('loading');
+  const [form, setForm] = useState({ name: '', description: '', schedule: '' });
+  const [formError, setFormError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
+
+    getCourses(controller.signal)
+      .then((loadedCourses) => {
+        setCourses(loadedCourses);
+        setCoursesState('loaded');
+      })
+      .catch((error) => {
+        if (error.name !== 'AbortError') {
+          setCoursesState('error');
+        }
+      });
 
     getApiHealth(controller.signal)
       .then(() => setHealth({ state: 'online', message: 'Сервер доступний' }))
@@ -18,6 +35,23 @@ export default function CatalogPage() {
 
     return () => controller.abort();
   }, []);
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setFormError('');
+    setIsSubmitting(true);
+
+    try {
+      const course = await createCourse(form);
+      setCourses((currentCourses) => [...currentCourses, course]);
+      setCoursesState('loaded');
+      setForm({ name: '', description: '', schedule: '' });
+    } catch (error) {
+      setFormError(error.message);
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
 
   return (
     <main className="page-shell">
@@ -36,13 +70,65 @@ export default function CatalogPage() {
           Гуртки та курси, щоб відкривати нове, розвивати навички й зустрічати однодумців.
         </p>
 
-        <div className="catalog-card">
-          <div className="catalog-card__icon" aria-hidden="true">✦</div>
-          <div>
-            <h2>Каталог готується</h2>
-            <p>Незабаром тут з’являться доступні гуртки та курси.</p>
-          </div>
-        </div>
+        <section className="course-form" aria-labelledby="course-form-title">
+          <h2 id="course-form-title">Додати гурток</h2>
+          <form onSubmit={handleSubmit}>
+            <label>
+              Назва
+              <input
+                required
+                maxLength={200}
+                value={form.name}
+                onChange={(event) => setForm({ ...form, name: event.target.value })}
+              />
+            </label>
+            <label>
+              Опис
+              <textarea
+                maxLength={500}
+                value={form.description}
+                onChange={(event) => setForm({ ...form, description: event.target.value })}
+                rows={3}
+              />
+              <span className="field-hint">{form.description.length}/500 символів</span>
+            </label>
+            <label>
+              Розклад
+              <input
+                value={form.schedule}
+                onChange={(event) => setForm({ ...form, schedule: event.target.value })}
+                placeholder="Наприклад, щосуботи о 12:00"
+              />
+            </label>
+            {formError && <p className="form-error" role="alert">{formError}</p>}
+            <button type="submit" disabled={isSubmitting || coursesState === 'loading'}>
+              {isSubmitting ? 'Зберігаємо…' : 'Додати гурток'}
+            </button>
+          </form>
+        </section>
+
+        <section className="course-list" aria-labelledby="course-list-title">
+          <h2 id="course-list-title">Усі гуртки</h2>
+          {coursesState === 'loading' && <p>Завантажуємо каталог…</p>}
+          {coursesState === 'error' && (
+            <p className="form-error" role="alert">Не вдалося завантажити каталог. Спробуйте оновити сторінку.</p>
+          )}
+          {coursesState === 'loaded' && courses.length === 0 && <p>Поки що гуртків немає.</p>}
+          {courses.length > 0 && (
+            <ul className="course-list__items">
+              {courses.map((course) => (
+                <li className="catalog-card" key={course.id}>
+                  <div className="catalog-card__icon" aria-hidden="true">✦</div>
+                  <div>
+                    <h3>{course.name}</h3>
+                    {course.description && <p>{course.description}</p>}
+                    {course.schedule && <p className="course-schedule">{course.schedule}</p>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
 
         <div className="connection">
           <span className="connection__label">Зв’язок із CourseHub API</span>
