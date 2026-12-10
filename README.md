@@ -24,4 +24,16 @@
 - AI-service: Cohere API
 
 ## How to run
-Will be added later.
+### Backend (порт 5000)
+```bash
+cd src/backend
+npm install
+npm start
+```
+
+### Frontend (порт 5173)
+```bash
+cd src/frontend
+npm install
+npm run dev
+```
