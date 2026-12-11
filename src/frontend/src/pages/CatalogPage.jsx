@@ -2,8 +2,7 @@ import { useEffect, useState } from 'react';
 import HealthStatus from '../components/HealthStatus.jsx';
 import { createCourse, deleteCourse, getCourses, updateCourse } from '../services/courseService.js';
 import { getApiHealth } from '../services/healthService.js';
-
-const courseNameCollator = new Intl.Collator('uk-UA', { sensitivity: 'base' });
+import { sortCoursesByName } from '../utils/sortCourses.js';
 
 export default function CatalogPage() {
   const [health, setHealth] = useState({ state: 'loading', message: 'Перевіряємо зв’язок із сервером…' });
@@ -15,9 +14,7 @@ export default function CatalogPage() {
   const [editingCourse, setEditingCourse] = useState(null);
   const [deletingCourseId, setDeletingCourseId] = useState(null);
   const [deleteError, setDeleteError] = useState('');
-  const sortedCourses = [...courses].sort((firstCourse, secondCourse) => (
-    courseNameCollator.compare(firstCourse.name, secondCourse.name)
-  ));
+  const sortedCourses = sortCoursesByName(courses);
 
   useEffect(() => {
     const controller = new AbortController();
