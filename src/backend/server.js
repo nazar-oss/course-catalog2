@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import cors from 'cors';
 import express from 'express';
 import { readCourses, updateCourses } from './data/coursesStore.js';
+import { validateCourseInput } from './validation/courseInput.js';
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
@@ -32,28 +33,8 @@ app.get('/api/courses', async (_request, response, next) => {
   }
 });
 
-function validateCourseInput(body, response) {
-  const { name, description = '', schedule = '' } = body ?? {};
-  if (typeof name !== 'string' || name.trim().length === 0) {
-    response.status(400).json({ message: 'Вкажіть назву курсу.' });
-    return null;
-  }
-
-  if (typeof description !== 'string' || description.length > 500) {
-    response.status(400).json({ message: 'Опис має містити не більше 500 символів.' });
-    return null;
-  }
-
-  if (typeof schedule !== 'string') {
-    response.status(400).json({ message: 'Вкажіть коректний розклад.' });
-    return null;
-  }
-
-  return {
-    name: name.trim(),
-    description,
-    schedule: schedule.trim(),
-  };
+function findCourseIndexById(courses, courseId) {
+  return courses.findIndex((course) => String(course.id) === courseId);
 }
 
 function requireAdmin(request, response, next) {
@@ -81,8 +62,9 @@ function requireAdmin(request, response, next) {
 }
 
 app.post('/api/courses', requireAdmin, async (request, response, next) => {
-  const courseInput = validateCourseInput(request.body, response);
+  const { courseInput, errorMessage } = validateCourseInput(request.body);
   if (!courseInput) {
+    response.status(400).json({ message: errorMessage });
     return;
   }
 
@@ -105,14 +87,15 @@ app.post('/api/courses', requireAdmin, async (request, response, next) => {
 });
 
 app.put('/api/courses/:id', requireAdmin, async (request, response, next) => {
-  const courseInput = validateCourseInput(request.body, response);
+  const { courseInput, errorMessage } = validateCourseInput(request.body);
   if (!courseInput) {
+    response.status(400).json({ message: errorMessage });
     return;
   }
 
   try {
     const updatedCourse = await updateCourses((courses) => {
-      const courseIndex = courses.findIndex((course) => String(course.id) === request.params.id);
+      const courseIndex = findCourseIndexById(courses, request.params.id);
       if (courseIndex === -1) {
         return { updatedCourses: null, result: null };
       }
@@ -142,7 +125,7 @@ app.put('/api/courses/:id', requireAdmin, async (request, response, next) => {
 app.delete('/api/courses/:id', requireAdmin, async (request, response, next) => {
   try {
     const deleted = await updateCourses((courses) => {
-      const courseIndex = courses.findIndex((course) => String(course.id) === request.params.id);
+      const courseIndex = findCourseIndexById(courses, request.params.id);
       if (courseIndex === -1) {
         return { updatedCourses: null, result: false };
       }
