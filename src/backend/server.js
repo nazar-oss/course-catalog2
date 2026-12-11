@@ -1,11 +1,23 @@
+import 'dotenv/config';
+import { timingSafeEqual } from 'node:crypto';
 import cors from 'cors';
 import express from 'express';
-import { readCourses, writeCourses } from './data/coursesStore.js';
+import { readCourses, updateCourses } from './data/coursesStore.js';
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
+const allowedOrigins = new Set(
+  (process.env.CORS_ORIGINS || 'http://localhost:5173')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean),
+);
 
-app.use(cors());
+app.use(cors({
+  origin(origin, callback) {
+    callback(null, !origin || allowedOrigins.has(origin));
+  },
+}));
 app.use(express.json());
 
 app.get('/api/health', (_request, response) => {
@@ -44,71 +56,106 @@ function validateCourseInput(body, response) {
   };
 }
 
-app.post('/api/courses', async (request, response, next) => {
+function requireAdmin(request, response, next) {
+  const expectedToken = process.env.ADMIN_API_TOKEN;
+  if (!expectedToken) {
+    response.status(503).json({ message: 'Адміністративний доступ не налаштовано.' });
+    return;
+  }
+
+  const authorization = request.get('authorization') || '';
+  const match = authorization.match(/^Bearer ([^\s]+)$/i);
+  if (!match) {
+    response.status(401).json({ message: 'Потрібна авторизація адміністратора.' });
+    return;
+  }
+
+  const provided = Buffer.from(match[1]);
+  const expected = Buffer.from(expectedToken);
+  if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
+    response.status(401).json({ message: 'Потрібна авторизація адміністратора.' });
+    return;
+  }
+
+  next();
+}
+
+app.post('/api/courses', requireAdmin, async (request, response, next) => {
   const courseInput = validateCourseInput(request.body, response);
   if (!courseInput) {
     return;
   }
 
   try {
-    const courses = await readCourses();
-    const now = new Date().toISOString();
-    const course = {
-      id: courses.reduce((largestId, existingCourse) => Math.max(largestId, Number(existingCourse.id) || 0), 0) + 1,
-      ...courseInput,
-      created_at: now,
-      updated_at: now,
-    };
+    const course = await updateCourses((courses) => {
+      const now = new Date().toISOString();
+      const newCourse = {
+        id: courses.reduce((largestId, existingCourse) => Math.max(largestId, Number(existingCourse.id) || 0), 0) + 1,
+        ...courseInput,
+        created_at: now,
+        updated_at: now,
+      };
 
-    await writeCourses([...courses, course]);
+      return { updatedCourses: [...courses, newCourse], result: newCourse };
+    });
     response.status(201).json(course);
   } catch (error) {
     next(error);
   }
 });
 
-app.put('/api/courses/:id', async (request, response, next) => {
+app.put('/api/courses/:id', requireAdmin, async (request, response, next) => {
   const courseInput = validateCourseInput(request.body, response);
   if (!courseInput) {
     return;
   }
 
   try {
-    const courses = await readCourses();
-    const courseIndex = courses.findIndex((course) => String(course.id) === request.params.id);
+    const updatedCourse = await updateCourses((courses) => {
+      const courseIndex = courses.findIndex((course) => String(course.id) === request.params.id);
+      if (courseIndex === -1) {
+        return { updatedCourses: null, result: null };
+      }
 
-    if (courseIndex === -1) {
+      const updatedCourse = {
+        ...courses[courseIndex],
+        ...courseInput,
+        updated_at: new Date().toISOString(),
+      };
+      const updatedCourses = [...courses];
+      updatedCourses[courseIndex] = updatedCourse;
+
+      return { updatedCourses, result: updatedCourse };
+    });
+
+    if (!updatedCourse) {
       response.status(404).json({ message: 'Курс не знайдено.' });
       return;
     }
 
-    const updatedCourse = {
-      ...courses[courseIndex],
-      ...courseInput,
-      updated_at: new Date().toISOString(),
-    };
-    const updatedCourses = [...courses];
-    updatedCourses[courseIndex] = updatedCourse;
-
-    await writeCourses(updatedCourses);
     response.json(updatedCourse);
   } catch (error) {
     next(error);
   }
 });
 
-app.delete('/api/courses/:id', async (request, response, next) => {
+app.delete('/api/courses/:id', requireAdmin, async (request, response, next) => {
   try {
-    const courses = await readCourses();
-    const courseIndex = courses.findIndex((course) => String(course.id) === request.params.id);
+    const deleted = await updateCourses((courses) => {
+      const courseIndex = courses.findIndex((course) => String(course.id) === request.params.id);
+      if (courseIndex === -1) {
+        return { updatedCourses: null, result: false };
+      }
 
-    if (courseIndex === -1) {
+      const remainingCourses = courses.filter((_course, index) => index !== courseIndex);
+      return { updatedCourses: remainingCourses, result: true };
+    });
+
+    if (!deleted) {
       response.status(404).json({ message: 'Курс не знайдено.' });
       return;
     }
 
-    const remainingCourses = courses.filter((_course, index) => index !== courseIndex);
-    await writeCourses(remainingCourses);
     response.status(204).end();
   } catch (error) {
     next(error);
