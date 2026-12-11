@@ -1,10 +1,5 @@
 # Code review
 
-Перевірено `src/backend/server.js`, `src/backend/data/coursesStore.js`,
-`src/frontend/src/pages/CatalogPage.jsx` і `src/frontend/src/services/courseService.js`.
-Файл сховища фактично розташований у `src/backend/data/coursesStore.js`, а не
-`src/backend/coursesStore.js`.
-
 | # | File and line | Problem | Category | Fix |
 |---|---------------|---------|----------|-----|
 | 1 | `src/backend/server.js:23–45, 47–50, 70–74` | Не підтверджено. Типи `name`, `description` і `schedule` перевіряються до виклику `.trim()`. Некоректні значення відхиляються зі статусом 400, а не спричиняють 500. | Обробка помилок | Зняти це зауваження. |
