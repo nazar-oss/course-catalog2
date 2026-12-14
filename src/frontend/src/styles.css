@@ -345,6 +345,52 @@ h1 {
   text-align: center;
 }
 
+.ai-panel {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.95rem 1rem;
+  border: 1px dashed #b9ccb7;
+  border-radius: 0.75rem;
+  background: #f5f9f3;
+}
+
+.ai-panel__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.course-form .button-ai {
+  border: 1px solid #245c3e;
+  background: #edf4e9;
+  color: #245c3e;
+}
+
+.course-form .button-ai:hover:not(:disabled) {
+  background: #dfecd8;
+}
+
+.ai-loading {
+  color: #43835c;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.ai-result {
+  display: grid;
+  gap: 0.75rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid #dce6d8;
+}
+
+.ai-result__title {
+  margin: 0;
+  color: #245c3e;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
 @media (max-width: 520px) {
   .page-shell {
     padding: 0 1.25rem;

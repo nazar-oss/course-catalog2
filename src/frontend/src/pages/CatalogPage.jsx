@@ -4,6 +4,8 @@ import { createCourse, deleteCourse, getCourses, updateCourse } from '../service
 import { getApiHealth } from '../services/healthService.js';
 import { sortCoursesByName } from '../utils/sortCourses.js';
 
+const API_BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5000').replace(/\/$/, '');
+
 export default function CatalogPage() {
   const [health, setHealth] = useState({ state: 'loading', message: 'Перевіряємо зв’язок із сервером…' });
   const [courses, setCourses] = useState([]);
@@ -14,6 +16,11 @@ export default function CatalogPage() {
   const [editingCourse, setEditingCourse] = useState(null);
   const [deletingCourseId, setDeletingCourseId] = useState(null);
   const [deleteError, setDeleteError] = useState('');
+
+  const [aiAnnouncement, setAiAnnouncement] = useState(null);
+  const [isGeneratingAi, setIsGeneratingAi] = useState(false);
+  const [aiError, setAiError] = useState('');
+
   const sortedCourses = sortCoursesByName(courses);
 
   useEffect(() => {
@@ -49,12 +56,70 @@ export default function CatalogPage() {
       schedule: course.schedule || '',
     });
     setFormError('');
+    setAiAnnouncement(null);
+    setAiError('');
   }
 
   function handleCancelEdit() {
     setEditingCourse(null);
     setForm({ name: '', description: '', schedule: '' });
     setFormError('');
+    setAiAnnouncement(null);
+    setAiError('');
+  }
+
+  async function handleGenerateAi() {
+    setAiError('');
+
+    if (!form.name.trim() || !form.description.trim()) {
+      setAiError('Введіть назву та опис гуртка перед генерацією анонсу.');
+      return;
+    }
+
+    setIsGeneratingAi(true);
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/ai/announcement`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: form.name.trim(),
+          description: form.description.trim(),
+        }),
+      });
+
+      const payload = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(payload.message || 'AI-функція тимчасово недоступна, спробуйте пізніше');
+      }
+
+      setAiAnnouncement({
+        headline: payload.headline || '',
+        announcement: payload.announcement || '',
+      });
+    } catch (error) {
+      setAiError(error.message || 'AI-функція тимчасово недоступна, спробуйте пізніше');
+    } finally {
+      setIsGeneratingAi(false);
+    }
+  }
+
+  function handleApplyAiToDescription() {
+    if (!aiAnnouncement) {
+      return;
+    }
+
+    const combinedText = `${aiAnnouncement.headline.trim()} — ${aiAnnouncement.announcement.trim()}`
+      .replace(/^\s*—\s*|\s*—\s*$/g, '')
+      .slice(0, 500);
+
+    setForm((currentForm) => ({
+      ...currentForm,
+      description: combinedText,
+    }));
   }
 
   async function handleDelete(course) {
@@ -95,6 +160,8 @@ export default function CatalogPage() {
       setCoursesState('loaded');
       setEditingCourse(null);
       setForm({ name: '', description: '', schedule: '' });
+      setAiAnnouncement(null);
+      setAiError('');
     } catch (error) {
       setFormError(error.message);
     } finally {
@@ -141,6 +208,59 @@ export default function CatalogPage() {
               />
               <span className="field-hint">{form.description.length}/500 символів</span>
             </label>
+
+            <div className="ai-panel">
+              <div className="ai-panel__header">
+                <button
+                  type="button"
+                  className="button-ai"
+                  disabled={isGeneratingAi || isSubmitting}
+                  onClick={handleGenerateAi}
+                >
+                  {isGeneratingAi ? 'Генеруємо анонс (AI)…' : '✦ Згенерувати анонс (AI)'}
+                </button>
+                {isGeneratingAi && (
+                  <span className="ai-loading" role="status">
+                    Локальна модель готує анонс (10–30 с)…
+                  </span>
+                )}
+              </div>
+
+              {aiError && <p className="form-error" role="alert">{aiError}</p>}
+
+              {aiAnnouncement && (
+                <div className="ai-result">
+                  <p className="ai-result__title">Результат AI (можна відредагувати перед збереженням):</p>
+                  <label>
+                    Заголовок анонсу (headline)
+                    <input
+                      value={aiAnnouncement.headline}
+                      onChange={(event) =>
+                        setAiAnnouncement({ ...aiAnnouncement, headline: event.target.value })
+                      }
+                    />
+                  </label>
+                  <label>
+                    Короткий анонс (до 3 речень)
+                    <textarea
+                      rows={3}
+                      value={aiAnnouncement.announcement}
+                      onChange={(event) =>
+                        setAiAnnouncement({ ...aiAnnouncement, announcement: event.target.value })
+                      }
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    onClick={handleApplyAiToDescription}
+                  >
+                    Підставити анонс в опис курсу
+                  </button>
+                </div>
+              )}
+            </div>
+
             <label>
               Розклад
               <input
