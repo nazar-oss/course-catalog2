@@ -151,14 +151,43 @@ app.delete('/api/courses/:id', requireAdmin, async (request, response, next) => 
   }
 });
 
-app.use((error, _request, response, _next) => {
-  if (error instanceof SyntaxError && error.status === 400 && 'body' in error) {
-    response.status(400).json({ message: 'Надішліть коректні дані у форматі JSON.' });
+app.post('/api/ai/announcement', async (request, response) => {
+  const name = typeof request.body?.name === 'string' ? request.body.name.trim() : '';
+  const description = typeof request.body?.description === 'string' ? request.body.description.trim() : '';
+
+  if (!name || !description) {
+    response.status(400).json({
+      message: 'Введіть назву та опис курсу перед генерацією анонсу.',
+    });
     return;
   }
 
-  console.error('Course API request failed:', error);
-  response.status(500).json({ message: 'Не вдалося обробити запит. Спробуйте ще раз.' });
+  try {
+    const result = await aiService.generateCourseAnnouncementAsync(name, description);
+    response.json(result);
+  } catch (error) {
+    if (error.message === 'INSUFFICIENT_DATA') {
+      response.status(422).json({
+        message: 'Недостатньо інформації в описі курсу для створення анонсу. Доповніть опис.',
+      });
+      return;
+    }
+
+    if (
+      error.message === 'INVALID_AI_JSON' ||
+      error.message === 'INVALID_AI_SCHEMA' ||
+      error.message === 'ANNOUNCEMENT_TOO_LONG'
+    ) {
+      response.status(502).json({
+        message: 'Модель повернула некоректний формат відповіді. Спробуйте згенерувати ще раз.',
+      });
+      return;
+    }
+
+    response.status(503).json({
+      message: 'AI-функція тимчасово недоступна, спробуйте пізніше',
+    });
+  }
 });
 
 app.get('/api/ai/test', async (request, response) => {
@@ -179,6 +208,16 @@ app.get('/api/ai/test', async (request, response) => {
       details: error.message,
     });
   }
+});
+
+app.use((error, _request, response, _next) => {
+  if (error instanceof SyntaxError && error.status === 400 && 'body' in error) {
+    response.status(400).json({ message: 'Надішліть коректні дані у форматі JSON.' });
+    return;
+  }
+
+  console.error('Course API request failed:', error);
+  response.status(500).json({ message: 'Не вдалося обробити запит. Спробуйте ще раз.' });
 });
 
 const server = app.listen(port, () => {
