@@ -4,6 +4,12 @@ import cors from 'cors';
 import express from 'express';
 import { readCourses, updateCourses } from './data/coursesStore.js';
 import { validateCourseInput } from './validation/courseInput.js';
+import { AiService } from './services/aiService.js';
+
+const aiService = new AiService({
+  endpoint: process.env.OLLAMA_ENDPOINT,
+  model: process.env.OLLAMA_CHAT_MODEL,
+});
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
@@ -153,6 +159,26 @@ app.use((error, _request, response, _next) => {
 
   console.error('Course API request failed:', error);
   response.status(500).json({ message: 'Не вдалося обробити запит. Спробуйте ще раз.' });
+});
+
+app.get('/api/ai/test', async (request, response) => {
+  const userText =
+    typeof request.query.text === 'string' && request.query.text.trim()
+      ? request.query.text.trim()
+      : 'Назва курсу: Робототехніка. Опис курсу: Практичний гурток зі складання та програмування роботів для учнів 5–9 класів.';
+
+  try {
+    const reply = await aiService.askAsync(aiService.ai1Prompt, userText);
+    response.json({
+      input: userText,
+      reply,
+    });
+  } catch (error) {
+    response.status(503).json({
+      error: 'Не вдалося отримати відповідь від Ollama',
+      details: error.message,
+    });
+  }
 });
 
 const server = app.listen(port, () => {
