@@ -264,11 +264,12 @@ app.post('/api/ai/ask', async (request, response) => {
     const result = await ragService.askAsync(question, courses);
     response.json(result);
   } catch (error) {
-    console.error('RAG ask failed:', error);
-    response.status(503).json({
-      message: 'AI-помічник тимчасово недоступний. Перевірте Ollama та PostgreSQL.',
-    });
-  }
+      console.error('RAG ask failed:', error);
+      response.status(503).json({
+        message: 'AI-помічник тимчасово недоступний. Перевірте Ollama та PostgreSQL.',
+        error: error.message,
+      });
+    }
 });
 
 app.use((error, _request, response, _next) => {
