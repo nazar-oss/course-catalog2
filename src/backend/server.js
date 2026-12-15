@@ -5,11 +5,18 @@ import express from 'express';
 import { readCourses, updateCourses } from './data/coursesStore.js';
 import { validateCourseInput } from './validation/courseInput.js';
 import { AiService } from './services/aiService.js';
+import { EmbeddingService } from './services/embeddingService.js';
+
+const embeddingService = new EmbeddingService({
+  endpoint: process.env.OLLAMA_ENDPOINT,
+  model: process.env.OLLAMA_EMBEDDING_MODEL,
+});
 
 const aiService = new AiService({
   endpoint: process.env.OLLAMA_ENDPOINT,
   model: process.env.OLLAMA_CHAT_MODEL,
 });
+
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
@@ -190,23 +197,17 @@ app.post('/api/ai/announcement', async (request, response) => {
   }
 });
 
-app.get('/api/ai/test', async (request, response) => {
-  const userText =
-    typeof request.query.text === 'string' && request.query.text.trim()
-      ? request.query.text.trim()
-      : 'Назва курсу: Робототехніка. Опис курсу: Практичний гурток зі складання та програмування роботів для учнів 5–9 класів.';
-
+app.get('/api/ai/embed-test', async (request, response) => {
   try {
-    const reply = await aiService.askAsync(aiService.ai1Prompt, userText);
+    const text = String(request.query.text || 'Робототехніка по суботах');
+    const vector = await embeddingService.createAsync(text);
     response.json({
-      input: userText,
-      reply,
+      model: embeddingService.model,
+      dimensions: vector.length,
+      preview: vector.slice(0, 5),
     });
   } catch (error) {
-    response.status(503).json({
-      error: 'Не вдалося отримати відповідь від Ollama',
-      details: error.message,
-    });
+    response.status(503).json({ message: 'Помилка створення embedding', error: error.message });
   }
 });
 
