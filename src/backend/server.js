@@ -6,6 +6,7 @@ import { readCourses, updateCourses } from './data/coursesStore.js';
 import { validateCourseInput } from './validation/courseInput.js';
 import { AiService } from './services/aiService.js';
 import { EmbeddingService } from './services/embeddingService.js';
+import { VectorStore } from './services/vectorStore.js';
 
 const embeddingService = new EmbeddingService({
   endpoint: process.env.OLLAMA_ENDPOINT,
@@ -17,6 +18,9 @@ const aiService = new AiService({
   model: process.env.OLLAMA_CHAT_MODEL,
 });
 
+const vectorStore = new VectorStore({
+  connectionString: process.env.RAG_DATABASE_URL,
+});
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
@@ -93,6 +97,11 @@ app.post('/api/courses', requireAdmin, async (request, response, next) => {
 
       return { updatedCourses: [...courses, newCourse], result: newCourse };
     });
+
+    await vectorStore.upsertCourseAsync(course, embeddingService).catch((err) => {
+      console.error('Vector index upsert failed:', err.message);
+    });
+
     response.status(201).json(course);
   } catch (error) {
     next(error);
@@ -129,6 +138,10 @@ app.put('/api/courses/:id', requireAdmin, async (request, response, next) => {
       return;
     }
 
+    await vectorStore.upsertCourseAsync(updatedCourse, embeddingService).catch((err) => {
+      console.error('Vector index update failed:', err.message);
+    });
+
     response.json(updatedCourse);
   } catch (error) {
     next(error);
@@ -151,6 +164,10 @@ app.delete('/api/courses/:id', requireAdmin, async (request, response, next) => 
       response.status(404).json({ message: 'Курс не знайдено.' });
       return;
     }
+
+    await vectorStore.deleteCourseAsync(request.params.id).catch((err) => {
+      console.error('Vector index delete failed:', err.message);
+    });
 
     response.status(204).end();
   } catch (error) {
@@ -221,15 +238,28 @@ app.use((error, _request, response, _next) => {
   response.status(500).json({ message: 'Не вдалося обробити запит. Спробуйте ще раз.' });
 });
 
-const server = app.listen(port, () => {
-  console.log(`CourseHub API listening on port ${port}`);
-});
+async function bootstrap() {
+  try {
+    const courses = await readCourses();
+    const indexedCount = await vectorStore.reindexAllCoursesAsync(courses, embeddingService);
+    console.log(`Indexed ${indexedCount} courses into record_embeddings (pgvector).`);
+  } catch (error) {
+    console.error('Initial vector indexing failed:', error.message);
+  }
 
-function shutDown() {
-  server.close(async () => {
-    process.exit(0);
+  const server = app.listen(port, () => {
+    console.log(`CourseHub API listening on port ${port}`);
   });
+
+  function shutDown() {
+    server.close(async () => {
+      await vectorStore.close();
+      process.exit(0);
+    });
+  }
+
+  process.on('SIGINT', shutDown);
+  process.on('SIGTERM', shutDown);
 }
 
-process.on('SIGINT', shutDown);
-process.on('SIGTERM', shutDown);
+bootstrap();
