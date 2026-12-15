@@ -39,11 +39,7 @@ const allowedOrigins = new Set(
     .filter(Boolean),
 );
 
-app.use(cors({
-  origin(origin, callback) {
-    callback(null, !origin || allowedOrigins.has(origin));
-  },
-}));
+app.use(cors());
 app.use(express.json());
 
 app.get('/api/health', (_request, response) => {

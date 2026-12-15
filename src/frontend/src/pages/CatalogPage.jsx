@@ -6,6 +6,13 @@ import { sortCoursesByName } from '../utils/sortCourses.js';
 
 const API_BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5000').replace(/\/$/, '');
 
+const QUICK_RAG_QUESTIONS = [
+  'Які гуртки є по суботах?',
+  'Де можна навчитися програмуванню або робототехніці?',
+  'Які заняття є для творчості та малювання?',
+  'Чи є у вас курси з кулінарії або водіння?',
+];
+
 export default function CatalogPage() {
   const [health, setHealth] = useState({ state: 'loading', message: 'Перевіряємо зв’язок із сервером…' });
   const [courses, setCourses] = useState([]);
@@ -21,7 +28,23 @@ export default function CatalogPage() {
   const [isGeneratingAi, setIsGeneratingAi] = useState(false);
   const [aiError, setAiError] = useState('');
 
+  const [ragQuestion, setRagQuestion] = useState('Які гуртки є по суботах?');
+  const [isAskingRag, setIsAskingRag] = useState(false);
+  const [ragError, setRagError] = useState('');
+  const [ragResult, setRagResult] = useState(null);
+
+  const [courseToDelete, setCourseToDelete] = useState(null);
+  const [toasts, setToasts] = useState([]);
+
   const sortedCourses = sortCoursesByName(courses);
+
+  function addToast(message, type = 'info') {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev, { id, message, type }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, 4000);
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -100,6 +123,7 @@ export default function CatalogPage() {
         headline: payload.headline || '',
         announcement: payload.announcement || '',
       });
+      addToast('AI згенерував анонс гуртка', 'success');
     } catch (error) {
       setAiError(error.message || 'AI-функція тимчасово недоступна, спробуйте пізніше');
     } finally {
@@ -120,24 +144,77 @@ export default function CatalogPage() {
       ...currentForm,
       description: combinedText,
     }));
+    addToast('Анонс підставлено в опис курсу', 'info');
   }
 
-  async function handleDelete(course) {
-    if (!window.confirm(`Видалити курс «${course.name}»?`)) {
+  async function handleAskRag(event, presetQuestion = null) {
+    if (event) {
+      event.preventDefault();
+    }
+
+    const questionText = (presetQuestion ?? ragQuestion).trim();
+    if (!questionText) {
+      setRagError('Введіть запитання для пошуку по каталогу.');
       return;
     }
 
-    setDeleteError('');
-    setDeletingCourseId(course.id);
+    if (presetQuestion) {
+      setRagQuestion(presetQuestion);
+    }
+
+    setRagError('');
+    setIsAskingRag(true);
 
     try {
-      await deleteCourse(course.id);
-      setCourses((currentCourses) => currentCourses.filter((currentCourse) => currentCourse.id !== course.id));
-      if (editingCourse?.id === course.id) {
+      const response = await fetch(`${API_BASE_URL}/api/ai/ask`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ question: questionText }),
+      });
+
+      const payload = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(payload.message || 'AI-помічник тимчасово недоступний');
+      }
+
+      setRagResult({
+        question: questionText,
+        answer: payload.answer || '',
+        sources: Array.isArray(payload.sources) ? payload.sources : [],
+      });
+    } catch (error) {
+      const msg = error.message || 'AI-помічник тимчасово недоступний';
+      setRagError(msg);
+      addToast(msg, 'error');
+    } finally {
+      setIsAskingRag(false);
+    }
+  }
+
+  async function confirmDeleteCourse() {
+    if (!courseToDelete) {
+      return;
+    }
+
+    const target = courseToDelete;
+    setDeleteError('');
+    setDeletingCourseId(target.id);
+
+    try {
+      await deleteCourse(target.id);
+      setCourses((currentCourses) => currentCourses.filter((currentCourse) => currentCourse.id !== target.id));
+      if (editingCourse?.id === target.id) {
         handleCancelEdit();
       }
+      setCourseToDelete(null);
+      addToast(`Гурток «${target.name}» видалено з каталогу та pgvector`, 'success');
     } catch (error) {
-      setDeleteError(`Не вдалося видалити курс «${course.name}»: ${error.message}`);
+      const msg = `Не вдалося видалити курс «${target.name}»: ${error.message}`;
+      setDeleteError(msg);
+      addToast(msg, 'error');
     } finally {
       setDeletingCourseId(null);
     }
@@ -158,12 +235,19 @@ export default function CatalogPage() {
           : [...currentCourses, savedCourse]
       ));
       setCoursesState('loaded');
+      addToast(
+        editingCourse
+          ? `Гурток «${savedCourse.name}» оновлено та переіндексовано`
+          : `Гурток «${savedCourse.name}» додано та проіндексовано`,
+        'success'
+      );
       setEditingCourse(null);
       setForm({ name: '', description: '', schedule: '' });
       setAiAnnouncement(null);
       setAiError('');
     } catch (error) {
       setFormError(error.message);
+      addToast(error.message, 'error');
     } finally {
       setIsSubmitting(false);
     }
@@ -173,18 +257,88 @@ export default function CatalogPage() {
     <main className="page-shell">
       <header className="page-header">
         <a className="brand" href="/" aria-label="CourseHub — головна">
-          <span className="brand__mark" aria-hidden="true">C</span>
           <span>Course<span className="brand__accent">Hub</span></span>
         </a>
-        <span className="page-header__label">Каталог навчання</span>
+        <span className="page-header__label">Каталог навчання • AI-2 RAG</span>
       </header>
 
       <section className="catalog" aria-labelledby="catalog-title">
         <p className="eyebrow">Навчайся з цікавістю</p>
         <h1 id="catalog-title">Знайди свій наступний курс</h1>
         <p className="catalog__intro">
-          Гуртки та курси, щоб відкривати нове, розвивати навички й зустрічати однодумців.
+          Гуртки та курси, щоб відкривати нове, розвивати навички й зустрівати однодумців.
         </p>
+
+        <section className="rag-panel" aria-labelledby="rag-panel-title">
+          <div className="rag-panel__head">
+            <div>
+              <span className="rag-badge">✦ Розумний пошук по каталогу</span>
+              <h2 id="rag-panel-title">Запитайте помічника про курси та розклад</h2>
+            </div>
+          </div>
+
+          <form className="rag-form" onSubmit={handleAskRag}>
+            <input
+              type="text"
+              className="rag-form__input"
+              aria-label="Запитання до AI-помічника"
+              placeholder="Наприклад: Які гуртки є по суботах?"
+              value={ragQuestion}
+              onChange={(event) => setRagQuestion(event.target.value)}
+            />
+            <button type="submit" className="rag-form__submit" disabled={isAskingRag}>
+              {isAskingRag ? 'Шукаємо…' : 'Запитати'}
+            </button>
+          </form>
+
+          <div className="rag-chips" role="group" aria-label="Швидкі запитання">
+            {QUICK_RAG_QUESTIONS.map((sample) => (
+              <button
+                key={sample}
+                type="button"
+                className="rag-chip"
+                disabled={isAskingRag}
+                onClick={() => handleAskRag(null, sample)}
+              >
+                {sample}
+              </button>
+            ))}
+          </div>
+
+          {ragError && <p className="form-error" role="alert">{ragError}</p>}
+
+          {ragResult && (
+            <div className="rag-answer-card">
+              <div className="rag-answer-card__head">
+                <span className="rag-answer-card__dot" aria-hidden="true" />
+                <span>Відповідь помічника</span>
+              </div>
+              <p className="rag-answer-card__text">{ragResult.answer}</p>
+
+              {ragResult.sources.length > 0 && (
+                <div className="rag-sources">
+                  <p className="rag-sources__title">
+                    Джерела з каталогу ({ragResult.sources.length})
+                  </p>
+                  <ul className="rag-sources__list">
+                    {ragResult.sources.map((src, index) => (
+                      <li key={`${src.id}-${index}`} className="rag-source-item">
+                        <div className="rag-source-item__meta">
+                          <span className="rag-source-item__num">#{index + 1}</span>
+                          <span className="rag-source-item__dist">distance: {src.distance}</span>
+                        </div>
+                        <h4 className="rag-source-item__name">{src.name}</h4>
+                        {src.schedule && (
+                          <p className="rag-source-item__schedule">{src.schedule}</p>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
 
         <section className="course-form" aria-labelledby="course-form-title">
           <h2 id="course-form-title">{editingCourse ? 'Редагувати гурток' : 'Додати гурток'}</h2>
@@ -284,7 +438,7 @@ export default function CatalogPage() {
         </section>
 
         <section className="course-list" aria-labelledby="course-list-title">
-          <h2 id="course-list-title">Усі гуртки</h2>
+          <h2 id="course-list-title">Усі гуртки ({courses.length})</h2>
           {deleteError && <p className="form-error" role="alert">{deleteError}</p>}
           {coursesState === 'loading' && <p>Завантажуємо каталог…</p>}
           {coursesState === 'error' && (
@@ -315,7 +469,7 @@ export default function CatalogPage() {
                     className="course-card__delete"
                     aria-label={`Видалити: ${course.name}`}
                     disabled={isSubmitting || deletingCourseId !== null}
-                    onClick={() => handleDelete(course)}
+                    onClick={() => setCourseToDelete(course)}
                   >
                     {deletingCourseId === course.id ? 'Видаляємо…' : 'Видалити'}
                   </button>
@@ -330,6 +484,45 @@ export default function CatalogPage() {
           <HealthStatus state={health.state} message={health.message} />
         </div>
       </section>
+
+      {courseToDelete && (
+        <div className="modal-overlay" role="dialog" aria-modal="true" onClick={() => !deletingCourseId && setCourseToDelete(null)}>
+          <div className="modal-box" onClick={(event) => event.stopPropagation()}>
+            <h3>Підтвердження видалення</h3>
+            <p>
+              Ви дійсно хочете видалити гурток <strong>«{courseToDelete.name}»</strong>? Запис також
+              буде видалено з векторного індексу PostgreSQL.
+            </p>
+            <div className="modal-box__actions">
+              <button
+                type="button"
+                className="button-secondary"
+                disabled={deletingCourseId !== null}
+                onClick={() => setCourseToDelete(null)}
+              >
+                Скасувати
+              </button>
+              <button
+                type="button"
+                className="course-card__delete"
+                disabled={deletingCourseId !== null}
+                onClick={confirmDeleteCourse}
+              >
+                {deletingCourseId ? 'Видаляємо…' : 'Так, видалити'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Toast-сповіщення */}
+      <div className="toast-container" aria-live="polite">
+        {toasts.map((toast) => (
+          <div key={toast.id} className={`toast toast--${toast.type}`}>
+            {toast.message}
+          </div>
+        ))}
+      </div>
 
       <footer className="page-footer">Відкривай можливості разом із CourseHub</footer>
     </main>
