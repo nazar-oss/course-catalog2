@@ -7,6 +7,7 @@ import { validateCourseInput } from './validation/courseInput.js';
 import { AiService } from './services/aiService.js';
 import { EmbeddingService } from './services/embeddingService.js';
 import { VectorStore } from './services/vectorStore.js';
+import { RagService } from './services/ragService.js';
 
 const embeddingService = new EmbeddingService({
   endpoint: process.env.OLLAMA_ENDPOINT,
@@ -20,6 +21,13 @@ const aiService = new AiService({
 
 const vectorStore = new VectorStore({
   connectionString: process.env.RAG_DATABASE_URL,
+});
+
+const ragService = new RagService({
+  endpoint: process.env.OLLAMA_ENDPOINT,
+  chatModel: process.env.OLLAMA_CHAT_MODEL,
+  embeddingService,
+  vectorStore,
 });
 
 const app = express();
@@ -225,6 +233,41 @@ app.get('/api/ai/embed-test', async (request, response) => {
     });
   } catch (error) {
     response.status(503).json({ message: 'Помилка створення embedding', error: error.message });
+  }
+});
+
+app.get('/api/ai/search', async (request, response) => {
+  const q = typeof request.query.q === 'string' ? request.query.q.trim() : '';
+  if (!q) {
+    response.status(400).json({ message: 'Вкажіть пошуковий запит у параметрі q.' });
+    return;
+  }
+
+  try {
+    const queryVector = await embeddingService.createAsync(q);
+    const results = await vectorStore.searchSimilarAsync(queryVector, 5, 0.75);
+    response.json({ query: q, count: results.length, results });
+  } catch (error) {
+    response.status(503).json({ message: 'Помилка векторного пошуку', error: error.message });
+  }
+});
+
+app.post('/api/ai/ask', async (request, response) => {
+  const question = typeof request.body?.question === 'string' ? request.body.question.trim() : '';
+  if (!question) {
+    response.status(400).json({ message: 'Введіть запитання для пошуку по каталогу.' });
+    return;
+  }
+
+  try {
+    const courses = await readCourses();
+    const result = await ragService.askAsync(question, courses);
+    response.json(result);
+  } catch (error) {
+    console.error('RAG ask failed:', error);
+    response.status(503).json({
+      message: 'AI-помічник тимчасово недоступний. Перевірте Ollama та PostgreSQL.',
+    });
   }
 });
 
