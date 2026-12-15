@@ -5,10 +5,29 @@ import express from 'express';
 import { readCourses, updateCourses } from './data/coursesStore.js';
 import { validateCourseInput } from './validation/courseInput.js';
 import { AiService } from './services/aiService.js';
+import { EmbeddingService } from './services/embeddingService.js';
+import { VectorStore } from './services/vectorStore.js';
+import { RagService } from './services/ragService.js';
+
+const embeddingService = new EmbeddingService({
+  endpoint: process.env.OLLAMA_ENDPOINT,
+  model: process.env.OLLAMA_EMBEDDING_MODEL,
+});
 
 const aiService = new AiService({
   endpoint: process.env.OLLAMA_ENDPOINT,
   model: process.env.OLLAMA_CHAT_MODEL,
+});
+
+const vectorStore = new VectorStore({
+  connectionString: process.env.RAG_DATABASE_URL,
+});
+
+const ragService = new RagService({
+  endpoint: process.env.OLLAMA_ENDPOINT,
+  chatModel: process.env.OLLAMA_CHAT_MODEL,
+  embeddingService,
+  vectorStore,
 });
 
 const app = express();
@@ -20,11 +39,7 @@ const allowedOrigins = new Set(
     .filter(Boolean),
 );
 
-app.use(cors({
-  origin(origin, callback) {
-    callback(null, !origin || allowedOrigins.has(origin));
-  },
-}));
+app.use(cors());
 app.use(express.json());
 
 app.get('/api/health', (_request, response) => {
@@ -86,6 +101,11 @@ app.post('/api/courses', requireAdmin, async (request, response, next) => {
 
       return { updatedCourses: [...courses, newCourse], result: newCourse };
     });
+
+    await vectorStore.upsertCourseAsync(course, embeddingService).catch((err) => {
+      console.error('Vector index upsert failed:', err.message);
+    });
+
     response.status(201).json(course);
   } catch (error) {
     next(error);
@@ -122,6 +142,10 @@ app.put('/api/courses/:id', requireAdmin, async (request, response, next) => {
       return;
     }
 
+    await vectorStore.upsertCourseAsync(updatedCourse, embeddingService).catch((err) => {
+      console.error('Vector index update failed:', err.message);
+    });
+
     response.json(updatedCourse);
   } catch (error) {
     next(error);
@@ -144,6 +168,10 @@ app.delete('/api/courses/:id', requireAdmin, async (request, response, next) => 
       response.status(404).json({ message: 'Курс не знайдено.' });
       return;
     }
+
+    await vectorStore.deleteCourseAsync(request.params.id).catch((err) => {
+      console.error('Vector index delete failed:', err.message);
+    });
 
     response.status(204).end();
   } catch (error) {
@@ -190,24 +218,54 @@ app.post('/api/ai/announcement', async (request, response) => {
   }
 });
 
-app.get('/api/ai/test', async (request, response) => {
-  const userText =
-    typeof request.query.text === 'string' && request.query.text.trim()
-      ? request.query.text.trim()
-      : 'Назва курсу: Робототехніка. Опис курсу: Практичний гурток зі складання та програмування роботів для учнів 5–9 класів.';
-
+app.get('/api/ai/embed-test', async (request, response) => {
   try {
-    const reply = await aiService.askAsync(aiService.ai1Prompt, userText);
+    const text = String(request.query.text || 'Робототехніка по суботах');
+    const vector = await embeddingService.createAsync(text);
     response.json({
-      input: userText,
-      reply,
+      model: embeddingService.model,
+      dimensions: vector.length,
+      preview: vector.slice(0, 5),
     });
   } catch (error) {
-    response.status(503).json({
-      error: 'Не вдалося отримати відповідь від Ollama',
-      details: error.message,
-    });
+    response.status(503).json({ message: 'Помилка створення embedding', error: error.message });
   }
+});
+
+app.get('/api/ai/search', async (request, response) => {
+  const q = typeof request.query.q === 'string' ? request.query.q.trim() : '';
+  if (!q) {
+    response.status(400).json({ message: 'Вкажіть пошуковий запит у параметрі q.' });
+    return;
+  }
+
+  try {
+    const queryVector = await embeddingService.createAsync(q);
+    const results = await vectorStore.searchSimilarAsync(queryVector, 5, 0.75);
+    response.json({ query: q, count: results.length, results });
+  } catch (error) {
+    response.status(503).json({ message: 'Помилка векторного пошуку', error: error.message });
+  }
+});
+
+app.post('/api/ai/ask', async (request, response) => {
+  const question = typeof request.body?.question === 'string' ? request.body.question.trim() : '';
+  if (!question) {
+    response.status(400).json({ message: 'Введіть запитання для пошуку по каталогу.' });
+    return;
+  }
+
+  try {
+    const courses = await readCourses();
+    const result = await ragService.askAsync(question, courses);
+    response.json(result);
+  } catch (error) {
+      console.error('RAG ask failed:', error);
+      response.status(503).json({
+        message: 'AI-помічник тимчасово недоступний. Перевірте Ollama та PostgreSQL.',
+        error: error.message,
+      });
+    }
 });
 
 app.use((error, _request, response, _next) => {
@@ -220,15 +278,28 @@ app.use((error, _request, response, _next) => {
   response.status(500).json({ message: 'Не вдалося обробити запит. Спробуйте ще раз.' });
 });
 
-const server = app.listen(port, () => {
-  console.log(`CourseHub API listening on port ${port}`);
-});
+async function bootstrap() {
+  try {
+    const courses = await readCourses();
+    const indexedCount = await vectorStore.reindexAllCoursesAsync(courses, embeddingService);
+    console.log(`Indexed ${indexedCount} courses into record_embeddings (pgvector).`);
+  } catch (error) {
+    console.error('Initial vector indexing failed:', error.message);
+  }
 
-function shutDown() {
-  server.close(async () => {
-    process.exit(0);
+  const server = app.listen(port, () => {
+    console.log(`CourseHub API listening on port ${port}`);
   });
+
+  function shutDown() {
+    server.close(async () => {
+      await vectorStore.close();
+      process.exit(0);
+    });
+  }
+
+  process.on('SIGINT', shutDown);
+  process.on('SIGTERM', shutDown);
 }
 
-process.on('SIGINT', shutDown);
-process.on('SIGTERM', shutDown);
+bootstrap();
