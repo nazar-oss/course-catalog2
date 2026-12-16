@@ -40,6 +40,32 @@ export class AgentTools {
           },
         },
       },
+      {
+        type: 'function',
+        function: {
+          name: 'create_course',
+          description:
+            'Creates a new course or club in the catalog. Title (name) is required, description must not exceed 500 characters, and schedule specifies days and hours.',
+          parameters: {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                description: 'Course or club title (required)',
+              },
+              description: {
+                type: 'string',
+                description: 'Course description (optional, max 500 characters)',
+              },
+              schedule: {
+                type: 'string',
+                description: 'Schedule of classes, e.g., Субота, 12:00–14:00',
+              },
+            },
+            required: ['name', 'description', 'schedule'],
+          },
+        },
+      },
     ];
   }
 
@@ -68,6 +94,38 @@ export class AgentTools {
       .join('\n');
   }
 
+  async createCourseAsync(name, description, schedule) {
+    const rawName = typeof name === 'string' ? name.trim() : '';
+    this.actions.push(`create_course(${rawName || 'empty'})`);
+
+    const { courseInput, errorMessage } = this.validateCourseInput({
+      name: typeof name === 'string' ? name : '',
+      description: typeof description === 'string' ? description : '',
+      schedule: typeof schedule === 'string' ? schedule : '',
+    });
+
+    if (!courseInput) {
+      return `Error: ${errorMessage}`;
+    }
+
+    const createdCourse = await this.updateCourses((courses) => {
+      const now = new Date().toISOString();
+      const newCourse = {
+        id: courses.reduce((maxId, c) => Math.max(maxId, Number(c.id) || 0), 0) + 1,
+        ...courseInput,
+        created_at: now,
+        updated_at: now,
+      };
+      return { updatedCourses: [...courses, newCourse], result: newCourse };
+    });
+
+    await this.vectorStore.upsertCourseAsync(createdCourse, this.embeddingService).catch((err) => {
+      console.error('Vector index upsert from agent failed:', err.message);
+    });
+
+    return `Created course "${createdCourse.name}" with id=${createdCourse.id} (schedule: ${createdCourse.schedule || 'not specified'}).`;
+  }
+
   async executeToolAsync(name, rawArgs) {
     let args = rawArgs;
     if (typeof rawArgs === 'string') {
@@ -84,6 +142,8 @@ export class AgentTools {
         return this.getToday();
       case 'search_courses':
         return await this.searchCoursesAsync(args.query);
+      case 'create_course':
+        return await this.createCourseAsync(args.name, args.description, args.schedule);
       default:
         return `Error: unknown tool "${name}".`;
     }
