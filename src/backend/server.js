@@ -296,7 +296,7 @@ app.get('/api/ai/agent-test', async (request, response) => {
       validateCourseInput,
     });
     const result = await agentService.runAsync(
-      'Answer in Ukrainian. Always call get_today when asked about the current date.',
+      'Answer in Ukrainian. Use get_today for dates and search_courses to check existing courses in the catalog.',
       query,
       tools,
     );

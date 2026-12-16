@@ -22,6 +22,24 @@ export class AgentTools {
           },
         },
       },
+      {
+        type: 'function',
+        function: {
+          name: 'search_courses',
+          description:
+            'Finds courses and clubs similar to the query by meaning. Returns id, name, description, and schedule of matching courses.',
+          parameters: {
+            type: 'object',
+            properties: {
+              query: {
+                type: 'string',
+                description: 'Topic, keyword, or schedule to search for in the course catalog',
+              },
+            },
+            required: ['query'],
+          },
+        },
+      },
     ];
   }
 
@@ -29,6 +47,25 @@ export class AgentTools {
     const today = new Date().toISOString().slice(0, 10);
     this.actions.push(`get_today() -> ${today}`);
     return today;
+  }
+
+  async searchCoursesAsync(query) {
+    const cleanQuery = typeof query === 'string' ? query.trim() : '';
+    if (!cleanQuery) {
+      return 'Error: search query is required.';
+    }
+
+    this.actions.push(`search_courses(${cleanQuery})`);
+    const vector = await this.embeddingService.createAsync(cleanQuery);
+    const matches = await this.vectorStore.searchSimilarAsync(vector, 5, 0.85);
+
+    if (matches.length === 0) {
+      return 'No matching courses found.';
+    }
+
+    return matches
+      .map((item) => `id=${item.recordId}; ${item.content.replace(/\n/g, '; ')}`)
+      .join('\n');
   }
 
   async executeToolAsync(name, rawArgs) {
@@ -45,6 +82,8 @@ export class AgentTools {
     switch (name) {
       case 'get_today':
         return this.getToday();
+      case 'search_courses':
+        return await this.searchCoursesAsync(args.query);
       default:
         return `Error: unknown tool "${name}".`;
     }
