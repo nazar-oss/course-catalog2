@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs/promises';
 import cors from 'cors';
 import express from 'express';
 import { readCourses, updateCourses } from './data/coursesStore.js';
@@ -10,6 +11,11 @@ import { VectorStore } from './services/vectorStore.js';
 import { RagService } from './services/ragService.js';
 import { AgentTools } from './services/agentTools.js';
 import { AgentService } from './services/agentService.js';
+
+const AI3_SYSTEM_PROMPT = await fs.readFile(
+  new URL('./prompts/ai3-system.txt', import.meta.url),
+  'utf8',
+);
 
 const embeddingService = new EmbeddingService({
   endpoint: process.env.OLLAMA_ENDPOINT,
@@ -267,12 +273,39 @@ app.post('/api/ai/ask', async (request, response) => {
     const result = await ragService.askAsync(question, courses);
     response.json(result);
   } catch (error) {
-      console.error('RAG ask failed:', error);
-      response.status(503).json({
-        message: 'AI-помічник тимчасово недоступний. Перевірте Ollama та PostgreSQL.',
-        error: error.message,
-      });
-    }
+    console.error('RAG ask failed:', error);
+    response.status(503).json({
+      message: 'AI-помічник тимчасово недоступний. Перевірте Ollama та PostgreSQL.',
+      error: error.message,
+    });
+  }
+});
+
+app.post('/api/ai/agent', async (request, response) => {
+  const text = typeof request.body?.text === 'string' ? request.body.text.trim() : '';
+  if (!text) {
+    response.status(400).json({ message: 'Введіть завдання або запитання для AI-агента.' });
+    return;
+  }
+
+  const tools = new AgentTools({
+    embeddingService,
+    vectorStore,
+    readCourses,
+    updateCourses,
+    validateCourseInput,
+  });
+
+  try {
+    const result = await agentService.runAsync(AI3_SYSTEM_PROMPT, text, tools);
+    response.json(result);
+  } catch (error) {
+    console.error('AI agent error:', error);
+    response.status(503).json({
+      message: 'Локальний AI-агент тимчасово недоступний. Перевірте Ollama та PostgreSQL.',
+      error: error.message,
+    });
+  }
 });
 
 app.use((error, _request, response, _next) => {
@@ -283,27 +316,6 @@ app.use((error, _request, response, _next) => {
 
   console.error('Course API request failed:', error);
   response.status(500).json({ message: 'Не вдалося обробити запит. Спробуйте ще раз.' });
-});
-
-app.get('/api/ai/agent-test', async (request, response) => {
-  try {
-    const query = String(request.query.q || 'Яка сьогодні дата?');
-    const tools = new AgentTools({
-      embeddingService,
-      vectorStore,
-      readCourses,
-      updateCourses,
-      validateCourseInput,
-    });
-    const result = await agentService.runAsync(
-      'Answer in Ukrainian. Use get_today for dates and search_courses to check existing courses in the catalog.',
-      query,
-      tools,
-    );
-    response.json(result);
-  } catch (error) {
-    response.status(503).json({ message: 'Помилка тестування агента', error: error.message });
-  }
 });
 
 async function bootstrap() {

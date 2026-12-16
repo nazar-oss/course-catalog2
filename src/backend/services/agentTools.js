@@ -62,7 +62,7 @@ export class AgentTools {
                 description: 'Schedule of classes, e.g., Субота, 12:00–14:00',
               },
             },
-            required: ['name', 'description', 'schedule'],
+            required: ['name'],
           },
         },
       },
