@@ -8,6 +8,8 @@ import { AiService } from './services/aiService.js';
 import { EmbeddingService } from './services/embeddingService.js';
 import { VectorStore } from './services/vectorStore.js';
 import { RagService } from './services/ragService.js';
+import { AgentTools } from './services/agentTools.js';
+import { AgentService } from './services/agentService.js';
 
 const embeddingService = new EmbeddingService({
   endpoint: process.env.OLLAMA_ENDPOINT,
@@ -28,6 +30,11 @@ const ragService = new RagService({
   chatModel: process.env.OLLAMA_CHAT_MODEL,
   embeddingService,
   vectorStore,
+});
+
+const agentService = new AgentService({
+  endpoint: process.env.OLLAMA_ENDPOINT,
+  chatModel: process.env.OLLAMA_CHAT_MODEL,
 });
 
 const app = express();
@@ -276,6 +283,27 @@ app.use((error, _request, response, _next) => {
 
   console.error('Course API request failed:', error);
   response.status(500).json({ message: 'Не вдалося обробити запит. Спробуйте ще раз.' });
+});
+
+app.get('/api/ai/agent-test', async (request, response) => {
+  try {
+    const query = String(request.query.q || 'Яка сьогодні дата?');
+    const tools = new AgentTools({
+      embeddingService,
+      vectorStore,
+      readCourses,
+      updateCourses,
+      validateCourseInput,
+    });
+    const result = await agentService.runAsync(
+      'Answer in Ukrainian. Always call get_today when asked about the current date.',
+      query,
+      tools,
+    );
+    response.json(result);
+  } catch (error) {
+    response.status(503).json({ message: 'Помилка тестування агента', error: error.message });
+  }
 });
 
 async function bootstrap() {
