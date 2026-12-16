@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs/promises';
 import cors from 'cors';
 import express from 'express';
 import { readCourses, updateCourses } from './data/coursesStore.js';
@@ -8,6 +9,13 @@ import { AiService } from './services/aiService.js';
 import { EmbeddingService } from './services/embeddingService.js';
 import { VectorStore } from './services/vectorStore.js';
 import { RagService } from './services/ragService.js';
+import { AgentTools } from './services/agentTools.js';
+import { AgentService } from './services/agentService.js';
+
+const AI3_SYSTEM_PROMPT = await fs.readFile(
+  new URL('./prompts/ai3-system.txt', import.meta.url),
+  'utf8',
+);
 
 const embeddingService = new EmbeddingService({
   endpoint: process.env.OLLAMA_ENDPOINT,
@@ -28,6 +36,11 @@ const ragService = new RagService({
   chatModel: process.env.OLLAMA_CHAT_MODEL,
   embeddingService,
   vectorStore,
+});
+
+const agentService = new AgentService({
+  endpoint: process.env.OLLAMA_ENDPOINT,
+  chatModel: process.env.OLLAMA_CHAT_MODEL,
 });
 
 const app = express();
@@ -260,12 +273,39 @@ app.post('/api/ai/ask', async (request, response) => {
     const result = await ragService.askAsync(question, courses);
     response.json(result);
   } catch (error) {
-      console.error('RAG ask failed:', error);
-      response.status(503).json({
-        message: 'AI-помічник тимчасово недоступний. Перевірте Ollama та PostgreSQL.',
-        error: error.message,
-      });
-    }
+    console.error('RAG ask failed:', error);
+    response.status(503).json({
+      message: 'AI-помічник тимчасово недоступний. Перевірте Ollama та PostgreSQL.',
+      error: error.message,
+    });
+  }
+});
+
+app.post('/api/ai/agent', async (request, response) => {
+  const text = typeof request.body?.text === 'string' ? request.body.text.trim() : '';
+  if (!text) {
+    response.status(400).json({ message: 'Введіть завдання або запитання для AI-агента.' });
+    return;
+  }
+
+  const tools = new AgentTools({
+    embeddingService,
+    vectorStore,
+    readCourses,
+    updateCourses,
+    validateCourseInput,
+  });
+
+  try {
+    const result = await agentService.runAsync(AI3_SYSTEM_PROMPT, text, tools);
+    response.json(result);
+  } catch (error) {
+    console.error('AI agent error:', error);
+    response.status(503).json({
+      message: 'Локальний AI-агент тимчасово недоступний. Перевірте Ollama та PostgreSQL.',
+      error: error.message,
+    });
+  }
 });
 
 app.use((error, _request, response, _next) => {

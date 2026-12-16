@@ -13,6 +13,72 @@ const QUICK_RAG_QUESTIONS = [
   'Чи є у вас курси з кулінарії або водіння?',
 ];
 
+const QUICK_AGENT_TASKS = [
+  'Додай курс фотографії по суботах з 14:00 до 16:00, якщо такого ще немає',
+  'Перевір, чи є в каталозі гурток робототехніки; якщо немає — створи «Робототехніка» з розкладом «Субота, 12:00–14:00»',
+  'Яка сьогодні дата та які гуртки є для малювання?',
+  'Створи гурток без назви',
+];
+
+function formatAgentAction(rawAction) {
+  if (rawAction.startsWith('get_today()')) {
+    const datePart = rawAction.split('->')[1]?.trim() || '';
+    return {
+      label: 'Перевірено поточну дату',
+      detail: datePart || rawAction,
+      tone: 'neutral',
+    };
+  }
+  if (rawAction.startsWith('search_courses(')) {
+    const query = rawAction.slice('search_courses('.length, -1);
+    return {
+      label: 'Пошук схожих курсів у каталозі',
+      detail: `Запит: «${query}»`,
+      tone: 'info',
+    };
+  }
+  if (rawAction.startsWith('create_course(')) {
+    const title = rawAction.slice('create_course('.length, -1);
+    return {
+      label: 'Створення нового запису в каталозі',
+      detail: title === 'empty' ? 'Порожня назва' : `«${title}»`,
+      tone: 'success',
+    };
+  }
+  return {
+    label: 'Виклик інструмента',
+    detail: rawAction,
+    tone: 'neutral',
+  };
+}
+
+function ClockIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <polyline points="12 7 12 12 15 14" />
+    </svg>
+  );
+}
+
+function SearchIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="11" cy="11" r="7" />
+      <line x1="20" y1="20" x2="16.2" y2="16.2" />
+    </svg>
+  );
+}
+
+function LayersIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polygon points="12 3 2 8.5 12 14 22 8.5 12 3" />
+      <polyline points="2 13.5 12 19 22 13.5" />
+    </svg>
+  );
+}
+
 export default function CatalogPage() {
   const [health, setHealth] = useState({ state: 'loading', message: 'Перевіряємо зв’язок із сервером…' });
   const [courses, setCourses] = useState([]);
@@ -28,8 +94,10 @@ export default function CatalogPage() {
   const [isGeneratingAi, setIsGeneratingAi] = useState(false);
   const [aiError, setAiError] = useState('');
 
-  const [ragQuestion, setRagQuestion] = useState('Які гуртки є по суботах?');
+  const [aiMode, setAiMode] = useState('agent');
+  const [ragQuestion, setRagQuestion] = useState(QUICK_AGENT_TASKS[0]);
   const [isAskingRag, setIsAskingRag] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [ragError, setRagError] = useState('');
   const [ragResult, setRagResult] = useState(null);
 
@@ -45,6 +113,18 @@ export default function CatalogPage() {
       setToasts((prev) => prev.filter((item) => item.id !== id));
     }, 4000);
   }
+
+  useEffect(() => {
+    if (!isAskingRag) {
+      return undefined;
+    }
+    const startedAt = Date.now();
+    setElapsedSeconds(0);
+    const timerId = setInterval(() => {
+      setElapsedSeconds((Date.now() - startedAt) / 1000);
+    }, 100);
+    return () => clearInterval(timerId);
+  }, [isAskingRag]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -70,6 +150,13 @@ export default function CatalogPage() {
 
     return () => controller.abort();
   }, []);
+
+  function handleSwitchAiMode(nextMode) {
+    setAiMode(nextMode);
+    setRagError('');
+    setRagResult(null);
+    setRagQuestion(nextMode === 'agent' ? QUICK_AGENT_TASKS[0] : QUICK_RAG_QUESTIONS[0]);
+  }
 
   function handleEdit(course) {
     setEditingCourse(course);
@@ -116,16 +203,16 @@ export default function CatalogPage() {
       const payload = await response.json().catch(() => ({}));
 
       if (!response.ok) {
-        throw new Error(payload.message || 'AI-функція тимчасово недоступна, спробуйте пізніше');
+        throw new Error(payload.message || 'Функція генерації тимчасово недоступна, спробуйте пізніше');
       }
 
       setAiAnnouncement({
         headline: payload.headline || '',
         announcement: payload.announcement || '',
       });
-      addToast('AI згенерував анонс гуртка', 'success');
+      addToast('Анонс гуртка сформовано', 'success');
     } catch (error) {
-      setAiError(error.message || 'AI-функція тимчасово недоступна, спробуйте пізніше');
+      setAiError(error.message || 'Функція генерації тимчасово недоступна, спробуйте пізніше');
     } finally {
       setIsGeneratingAi(false);
     }
@@ -154,7 +241,7 @@ export default function CatalogPage() {
 
     const questionText = (presetQuestion ?? ragQuestion).trim();
     if (!questionText) {
-      setRagError('Введіть запитання для пошуку по каталогу.');
+      setRagError('Введіть запитання або завдання для помічника.');
       return;
     }
 
@@ -163,9 +250,47 @@ export default function CatalogPage() {
     }
 
     setRagError('');
+    setRagResult(null);
     setIsAskingRag(true);
+    const requestStart = performance.now();
 
     try {
+      if (aiMode === 'agent') {
+        const response = await fetch(`${API_BASE_URL}/api/ai/agent`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ text: questionText }),
+        });
+
+        const payload = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(payload.message || 'Помічник тимчасово недоступний');
+        }
+
+        const durationSec = ((performance.now() - requestStart) / 1000).toFixed(1);
+        const actions = Array.isArray(payload.actions) ? payload.actions : [];
+
+        setRagResult({
+          mode: 'agent',
+          question: questionText,
+          answer: payload.answer || '',
+          sources: [],
+          actions,
+          durationSec,
+        });
+
+        if (actions.some((action) => action.startsWith('create_course('))) {
+          const refreshedCourses = await getCourses();
+          setCourses(refreshedCourses);
+          setCoursesState('loaded');
+          addToast('Каталог курсів оновлено', 'success');
+        }
+        return;
+      }
+
       const response = await fetch(`${API_BASE_URL}/api/ai/ask`, {
         method: 'POST',
         headers: {
@@ -177,16 +302,20 @@ export default function CatalogPage() {
       const payload = await response.json().catch(() => ({}));
 
       if (!response.ok) {
-        throw new Error(payload.message || 'AI-помічник тимчасово недоступний');
+        throw new Error(payload.message || 'Помічник тимчасово недоступний');
       }
 
+      const durationSec = ((performance.now() - requestStart) / 1000).toFixed(1);
       setRagResult({
+        mode: 'rag',
         question: questionText,
         answer: payload.answer || '',
         sources: Array.isArray(payload.sources) ? payload.sources : [],
+        actions: [],
+        durationSec,
       });
     } catch (error) {
-      const msg = error.message || 'AI-помічник тимчасово недоступний';
+      const msg = error.message || 'Помічник тимчасово недоступний';
       setRagError(msg);
       addToast(msg, 'error');
     } finally {
@@ -210,7 +339,7 @@ export default function CatalogPage() {
         handleCancelEdit();
       }
       setCourseToDelete(null);
-      addToast(`Гурток «${target.name}» видалено з каталогу та pgvector`, 'success');
+      addToast(`Гурток «${target.name}» видалено з каталогу`, 'success');
     } catch (error) {
       const msg = `Не вдалося видалити курс «${target.name}»: ${error.message}`;
       setDeleteError(msg);
@@ -237,8 +366,8 @@ export default function CatalogPage() {
       setCoursesState('loaded');
       addToast(
         editingCourse
-          ? `Гурток «${savedCourse.name}» оновлено та переіндексовано`
-          : `Гурток «${savedCourse.name}» додано та проіндексовано`,
+          ? `Гурток «${savedCourse.name}» оновлено`
+          : `Гурток «${savedCourse.name}» додано до каталогу`,
         'success'
       );
       setEditingCourse(null);
@@ -253,27 +382,59 @@ export default function CatalogPage() {
     }
   }
 
+  const quickPresets = aiMode === 'agent' ? QUICK_AGENT_TASKS : QUICK_RAG_QUESTIONS;
+
   return (
     <main className="page-shell">
       <header className="page-header">
         <a className="brand" href="/" aria-label="CourseHub — головна">
           <span>Course<span className="brand__accent">Hub</span></span>
         </a>
-        <span className="page-header__label">Каталог навчання • AI-2 RAG</span>
+        <span className="page-header__label">Каталог гуртків та студій</span>
       </header>
 
       <section className="catalog" aria-labelledby="catalog-title">
         <p className="eyebrow">Навчайся з цікавістю</p>
         <h1 id="catalog-title">Знайди свій наступний курс</h1>
         <p className="catalog__intro">
-          Гуртки та курси, щоб відкривати нове, розвивати навички й зустрівати однодумців.
+          Гуртки та студії, щоб відкривати нове, розвивати навички й зустрівати однодумців.
         </p>
 
-        <section className="rag-panel" aria-labelledby="rag-panel-title">
-          <div className="rag-panel__head">
+        <section className="rag-panel assistant-card" aria-labelledby="rag-panel-title">
+          <div className="assistant-card__top">
             <div>
-              <span className="rag-badge">✦ Розумний пошук по каталогу</span>
-              <h2 id="rag-panel-title">Запитайте помічника про курси та розклад</h2>
+              <span className="rag-badge rag-badge--clean">
+                {aiMode === 'agent' ? <LayersIcon /> : <SearchIcon />}
+                <span>{aiMode === 'agent' ? 'Координатор каталогу' : 'Пошук за змістом'}</span>
+              </span>
+              <h2 id="rag-panel-title">
+                {aiMode === 'agent'
+                  ? 'Знайти або додати гурток за описом'
+                  : 'Запитайте про розклад і напрямки'}
+              </h2>
+            </div>
+
+            <div className="mode-switch" role="tablist" aria-label="Режим помічника">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={aiMode === 'rag'}
+                className={`mode-switch__btn ${aiMode === 'rag' ? 'is-active' : ''}`}
+                disabled={isAskingRag}
+                onClick={() => handleSwitchAiMode('rag')}
+              >
+                Пошук (RAG)
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={aiMode === 'agent'}
+                className={`mode-switch__btn ${aiMode === 'agent' ? 'is-active' : ''}`}
+                disabled={isAskingRag}
+                onClick={() => handleSwitchAiMode('agent')}
+              >
+                Координатор (AI-3)
+              </button>
             </div>
           </div>
 
@@ -281,18 +442,41 @@ export default function CatalogPage() {
             <input
               type="text"
               className="rag-form__input"
-              aria-label="Запитання до AI-помічника"
-              placeholder="Наприклад: Які гуртки є по суботах?"
+              aria-label="Запитання або завдання до помічника"
+              placeholder={
+                aiMode === 'agent'
+                  ? 'Наприклад: Додай курс фотографії по суботах, якщо такого ще немає'
+                  : 'Наприклад: Які гуртки є по суботах?'
+              }
               value={ragQuestion}
               onChange={(event) => setRagQuestion(event.target.value)}
             />
             <button type="submit" className="rag-form__submit" disabled={isAskingRag}>
-              {isAskingRag ? 'Шукаємо…' : 'Запитати'}
+              {isAskingRag ? (
+                <span className="thinking-inline">
+                  <span className="thinking-spinner" aria-hidden="true" />
+                  Думаю… {elapsedSeconds.toFixed(1)} с
+                </span>
+              ) : aiMode === 'agent' ? (
+                'Виконати'
+              ) : (
+                'Знайти'
+              )}
             </button>
           </form>
 
-          <div className="rag-chips" role="group" aria-label="Швидкі запитання">
-            {QUICK_RAG_QUESTIONS.map((sample) => (
+          {isAskingRag && (
+            <div className="thinking-banner" role="status" aria-live="polite">
+              <span className="thinking-pulse" aria-hidden="true" />
+              <span>
+                Помічник перевіряє каталог і готує відповідь…{' '}
+                <strong>{elapsedSeconds.toFixed(1)} с</strong>
+              </span>
+            </div>
+          )}
+
+          <div className="rag-chips" role="group" aria-label="Приклади запитів">
+            {quickPresets.map((sample) => (
               <button
                 key={sample}
                 type="button"
@@ -310,22 +494,54 @@ export default function CatalogPage() {
           {ragResult && (
             <div className="rag-answer-card">
               <div className="rag-answer-card__head">
-                <span className="rag-answer-card__dot" aria-hidden="true" />
-                <span>Відповідь помічника</span>
+                <div className="rag-answer-card__title">
+                  <span className="rag-answer-card__dot" aria-hidden="true" />
+                  <span>{ragResult.mode === 'agent' ? 'Результат роботи' : 'Відповідь помічника'}</span>
+                </div>
+                {ragResult.durationSec && (
+                  <span className="response-time-pill" title="Час обробки запиту">
+                    <ClockIcon />
+                    <span>{ragResult.durationSec} с</span>
+                  </span>
+                )}
               </div>
+
               <p className="rag-answer-card__text">{ragResult.answer}</p>
+
+              {ragResult.mode === 'agent' && ragResult.actions.length > 0 && (
+                <div className="rag-sources">
+                  <p className="rag-sources__title">
+                    Виконані кроки ({ragResult.actions.length})
+                  </p>
+                  <ul className="action-timeline">
+                    {ragResult.actions.map((action, index) => {
+                      const parsed = formatAgentAction(action);
+                      return (
+                        <li key={`${action}-${index}`} className={`action-step action-step--${parsed.tone}`}>
+                          <span className="action-step__badge">{index + 1}</span>
+                          <div className="action-step__body">
+                            <span className="action-step__label">{parsed.label}</span>
+                            <span className="action-step__detail">{parsed.detail}</span>
+                            <code className="action-step__raw">{action}</code>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
 
               {ragResult.sources.length > 0 && (
                 <div className="rag-sources">
                   <p className="rag-sources__title">
-                    Джерела з каталогу ({ragResult.sources.length})
+                    Знайдені курси ({ragResult.sources.length})
                   </p>
                   <ul className="rag-sources__list">
                     {ragResult.sources.map((src, index) => (
                       <li key={`${src.id}-${index}`} className="rag-source-item">
                         <div className="rag-source-item__meta">
                           <span className="rag-source-item__num">#{index + 1}</span>
-                          <span className="rag-source-item__dist">distance: {src.distance}</span>
+                          <span className="rag-source-item__dist">схожість: {(1 - Number(src.distance)).toFixed(2)}</span>
                         </div>
                         <h4 className="rag-source-item__name">{src.name}</h4>
                         {src.schedule && (
@@ -371,11 +587,11 @@ export default function CatalogPage() {
                   disabled={isGeneratingAi || isSubmitting}
                   onClick={handleGenerateAi}
                 >
-                  {isGeneratingAi ? 'Генеруємо анонс (AI)…' : '✦ Згенерувати анонс (AI)'}
+                  {isGeneratingAi ? 'Готуємо опис…' : 'Сформувати короткий анонс'}
                 </button>
                 {isGeneratingAi && (
                   <span className="ai-loading" role="status">
-                    Локальна модель готує анонс (10–30 с)…
+                    Пишемо привабливий текст (10–25 с)…
                   </span>
                 )}
               </div>
@@ -384,9 +600,9 @@ export default function CatalogPage() {
 
               {aiAnnouncement && (
                 <div className="ai-result">
-                  <p className="ai-result__title">Результат AI (можна відредагувати перед збереженням):</p>
+                  <p className="ai-result__title">Запропонований анонс (можна відредагувати):</p>
                   <label>
-                    Заголовок анонсу (headline)
+                    Заголовок
                     <input
                       value={aiAnnouncement.headline}
                       onChange={(event) =>
@@ -395,7 +611,7 @@ export default function CatalogPage() {
                     />
                   </label>
                   <label>
-                    Короткий анонс (до 3 речень)
+                    Короткий текст
                     <textarea
                       rows={3}
                       value={aiAnnouncement.announcement}
@@ -409,7 +625,7 @@ export default function CatalogPage() {
                     className="button-secondary"
                     onClick={handleApplyAiToDescription}
                   >
-                    Підставити анонс в опис курсу
+                    Підставити в опис курсу
                   </button>
                 </div>
               )}
@@ -491,7 +707,7 @@ export default function CatalogPage() {
             <h3>Підтвердження видалення</h3>
             <p>
               Ви дійсно хочете видалити гурток <strong>«{courseToDelete.name}»</strong>? Запис також
-              буде видалено з векторного індексу PostgreSQL.
+              буде видалено з пошукового індексу.
             </p>
             <div className="modal-box__actions">
               <button
@@ -515,7 +731,6 @@ export default function CatalogPage() {
         </div>
       )}
 
-      {/* Toast-сповіщення */}
       <div className="toast-container" aria-live="polite">
         {toasts.map((toast) => (
           <div key={toast.id} className={`toast toast--${toast.type}`}>
