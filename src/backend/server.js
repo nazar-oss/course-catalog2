@@ -11,6 +11,7 @@ import { VectorStore } from './services/vectorStore.js';
 import { RagService } from './services/ragService.js';
 import { AgentTools } from './services/agentTools.js';
 import { AgentService } from './services/agentService.js';
+import { EvalCase } from './eval/evalCase.js';
 
 const AI3_SYSTEM_PROMPT = await fs.readFile(
   new URL('./prompts/ai3-system.txt', import.meta.url),
@@ -54,6 +55,39 @@ const allowedOrigins = new Set(
 
 app.use(cors());
 app.use(express.json());
+
+const aiRateLimitMap = new Map();
+const AI_RATE_LIMIT = 10;
+const AI_RATE_WINDOW_MS = 60_000;
+
+function aiRateLimiter(request, response, next) {
+  const key = request.ip || 'local';
+  const now = Date.now();
+  const entry = aiRateLimitMap.get(key);
+
+  if (!entry || now - entry.windowStart > AI_RATE_WINDOW_MS) {
+    aiRateLimitMap.set(key, { count: 1, windowStart: now });
+    next();
+    return;
+  }
+
+  if (entry.count >= AI_RATE_LIMIT) {
+    response.status(429).json({
+      message: 'Забагато запитів, спробуйте за хвилину.',
+    });
+    return;
+  }
+
+  entry.count += 1;
+  next();
+}
+
+function logAiCall(feature, startedAt, result, status = 'ok') {
+  const ms = Date.now() - startedAt;
+  const inputTokens = result?.usage?.prompt_eval_count ?? result?.usage?.inputTokens ?? 'n/a';
+  const outputTokens = result?.usage?.eval_count ?? result?.usage?.outputTokens ?? 'n/a';
+  console.log(`AI ${feature}: ${ms} ms, input ${inputTokens} tokens, output ${outputTokens} tokens, status=${status}`);
+}
 
 app.get('/api/health', (_request, response) => {
   response.json({ status: 'ok' });
@@ -192,7 +226,7 @@ app.delete('/api/courses/:id', requireAdmin, async (request, response, next) => 
   }
 });
 
-app.post('/api/ai/announcement', async (request, response) => {
+app.post('/api/ai/announcement', aiRateLimiter, async (request, response) => {
   const name = typeof request.body?.name === 'string' ? request.body.name.trim() : '';
   const description = typeof request.body?.description === 'string' ? request.body.description.trim() : '';
 
@@ -203,10 +237,18 @@ app.post('/api/ai/announcement', async (request, response) => {
     return;
   }
 
+  if (description.length > 1000) {
+    response.status(400).json({ message: 'Опис занадто довгий (максимум 1000 символів).' });
+    return;
+  }
+
+  const startedAt = Date.now();
   try {
     const result = await aiService.generateCourseAnnouncementAsync(name, description);
+    logAiCall('ai-1', startedAt, result, 'ok');
     response.json(result);
   } catch (error) {
+    logAiCall('ai-1', startedAt, null, 'error');
     if (error.message === 'INSUFFICIENT_DATA') {
       response.status(422).json({
         message: 'Недостатньо інформації в описі курсу для створення анонсу. Доповніть опис.',
@@ -231,7 +273,7 @@ app.post('/api/ai/announcement', async (request, response) => {
   }
 });
 
-app.get('/api/ai/embed-test', async (request, response) => {
+app.get('/api/ai/embed-test', aiRateLimiter, async (request, response) => {
   try {
     const text = String(request.query.text || 'Робототехніка по суботах');
     const vector = await embeddingService.createAsync(text);
@@ -245,7 +287,7 @@ app.get('/api/ai/embed-test', async (request, response) => {
   }
 });
 
-app.get('/api/ai/search', async (request, response) => {
+app.get('/api/ai/search', aiRateLimiter, async (request, response) => {
   const q = typeof request.query.q === 'string' ? request.query.q.trim() : '';
   if (!q) {
     response.status(400).json({ message: 'Вкажіть пошуковий запит у параметрі q.' });
@@ -261,18 +303,26 @@ app.get('/api/ai/search', async (request, response) => {
   }
 });
 
-app.post('/api/ai/ask', async (request, response) => {
+app.post('/api/ai/ask', aiRateLimiter, async (request, response) => {
   const question = typeof request.body?.question === 'string' ? request.body.question.trim() : '';
   if (!question) {
     response.status(400).json({ message: 'Введіть запитання для пошуку по каталогу.' });
     return;
   }
 
+  if (question.length > 1000) {
+    response.status(400).json({ message: 'Запитання занадто довге (максимум 1000 символів).' });
+    return;
+  }
+
+  const startedAt = Date.now();
   try {
     const courses = await readCourses();
     const result = await ragService.askAsync(question, courses);
+    logAiCall('ai-2', startedAt, result, 'ok');
     response.json(result);
   } catch (error) {
+    logAiCall('ai-2', startedAt, null, 'error');
     console.error('RAG ask failed:', error);
     response.status(503).json({
       message: 'AI-помічник тимчасово недоступний. Перевірте Ollama та PostgreSQL.',
@@ -281,10 +331,15 @@ app.post('/api/ai/ask', async (request, response) => {
   }
 });
 
-app.post('/api/ai/agent', async (request, response) => {
+app.post('/api/ai/agent', aiRateLimiter, async (request, response) => {
   const text = typeof request.body?.text === 'string' ? request.body.text.trim() : '';
   if (!text) {
     response.status(400).json({ message: 'Введіть завдання або запитання для AI-агента.' });
+    return;
+  }
+
+  if (text.length > 1000) {
+    response.status(400).json({ message: 'Запит занадто довгий (максимум 1000 символів).' });
     return;
   }
 
@@ -296,10 +351,13 @@ app.post('/api/ai/agent', async (request, response) => {
     validateCourseInput,
   });
 
+  const startedAt = Date.now();
   try {
     const result = await agentService.runAsync(AI3_SYSTEM_PROMPT, text, tools);
+    logAiCall('ai-3', startedAt, result, 'ok');
     response.json(result);
   } catch (error) {
+    logAiCall('ai-3', startedAt, null, 'error');
     console.error('AI agent error:', error);
     response.status(503).json({
       message: 'Локальний AI-агент тимчасово недоступний. Перевірте Ollama та PostgreSQL.',
@@ -307,6 +365,43 @@ app.post('/api/ai/agent', async (request, response) => {
     });
   }
 });
+
+if (process.env.NODE_ENV !== 'production') {
+  app.get('/api/ai/eval', async (_request, response) => {
+    try {
+      const evalPath = new URL('./eval/ai1-cases.json', import.meta.url);
+      const rawCases = await fs.readFile(evalPath, 'utf8');
+      const cases = JSON.parse(rawCases.replace(/^\uFEFF/, '')).map(
+        (item) => new EvalCase(item),
+      );
+
+      const report = [];
+      let passed = 0;
+
+      for (const c of cases) {
+        let ok = false;
+        try {
+          const r = await aiService.generateCourseAnnouncementAsync(c.name, c.input);
+          const sentenceCount = (r.announcement || '')
+            .split(/[.!?]+/)
+            .map((s) => s.trim())
+            .filter(Boolean).length;
+          ok = Boolean(r.headline && r.headline.trim().length > 0 && sentenceCount <= 3);
+        } catch {
+          ok = false;
+        }
+
+        if (ok) passed += 1;
+        report.push(`${ok ? 'PASS' : 'FAIL'} ${c.name}`);
+      }
+
+      report.push(`Pass rate: ${passed}/${cases.length}`);
+      response.json(report);
+    } catch (error) {
+      response.status(500).json({ error: error.message || 'EVAL_FAILED' });
+    }
+  });
+}
 
 app.use((error, _request, response, _next) => {
   if (error instanceof SyntaxError && error.status === 400 && 'body' in error) {
