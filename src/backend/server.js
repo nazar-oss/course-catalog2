@@ -11,6 +11,7 @@ import { VectorStore } from './services/vectorStore.js';
 import { RagService } from './services/ragService.js';
 import { AgentTools } from './services/agentTools.js';
 import { AgentService } from './services/agentService.js';
+import { EvalCase } from './eval/evalCase.js';
 
 const AI3_SYSTEM_PROMPT = await fs.readFile(
   new URL('./prompts/ai3-system.txt', import.meta.url),
@@ -364,6 +365,43 @@ app.post('/api/ai/agent', aiRateLimiter, async (request, response) => {
     });
   }
 });
+
+if (process.env.NODE_ENV !== 'production') {
+  app.get('/api/ai/eval', async (_request, response) => {
+    try {
+      const evalPath = new URL('./eval/ai1-cases.json', import.meta.url);
+      const rawCases = await fs.readFile(evalPath, 'utf8');
+      const cases = JSON.parse(rawCases.replace(/^\uFEFF/, '')).map(
+        (item) => new EvalCase(item),
+      );
+
+      const report = [];
+      let passed = 0;
+
+      for (const c of cases) {
+        let ok = false;
+        try {
+          const r = await aiService.generateCourseAnnouncementAsync(c.name, c.input);
+          const sentenceCount = (r.announcement || '')
+            .split(/[.!?]+/)
+            .map((s) => s.trim())
+            .filter(Boolean).length;
+          ok = Boolean(r.headline && r.headline.trim().length > 0 && sentenceCount <= 3);
+        } catch {
+          ok = false;
+        }
+
+        if (ok) passed += 1;
+        report.push(`${ok ? 'PASS' : 'FAIL'} ${c.name}`);
+      }
+
+      report.push(`Pass rate: ${passed}/${cases.length}`);
+      response.json(report);
+    } catch (error) {
+      response.status(500).json({ error: error.message || 'EVAL_FAILED' });
+    }
+  });
+}
 
 app.use((error, _request, response, _next) => {
   if (error instanceof SyntaxError && error.status === 400 && 'body' in error) {
