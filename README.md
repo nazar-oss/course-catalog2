@@ -52,7 +52,7 @@ PORT=5000
 OLLAMA_ENDPOINT=http://localhost:11434
 OLLAMA_CHAT_MODEL=qwen3:4b-instruct
 OLLAMA_EMBEDDING_MODEL=embeddinggemma
-RAG_DATABASE_URL=postgresql://rag:rag@localhost:5433/ragdb
+RAG_DATABASE_URL=postgresql://<USER>:<PASSWORD>@localhost:5433/ragdb
 ```
 
 ### 4. Backend (port 5000)
